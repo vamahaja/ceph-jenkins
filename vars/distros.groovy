@@ -45,6 +45,43 @@ def config(String distro) {
     return cfg
 }
 
+def distName(String flakeDistro) {
+    def cfg = configs()[flakeDistro]
+    if (cfg?.name) {
+        return cfg.name
+    }
+    if (flakeDistro.startsWith("centos")) {
+        return "centos"
+    }
+    if (flakeDistro.startsWith("rocky")) {
+        return "rocky"
+    }
+    if (flakeDistro.startsWith("fedora")) {
+        return "fedora"
+    }
+    return flakeDistro
+}
+
+def distVersion(String flakeDistro) {
+    def cfg = configs()[flakeDistro]
+    if (cfg?.version) {
+        return "${cfg.version}"
+    }
+    // Avoid java.util.Matcher in Pipeline CPS (not reliably serializable).
+    def prefix = ["centos", "rocky", "fedora"].find { flakeDistro.startsWith(it) }
+    if (!prefix) {
+        return flakeDistro
+    }
+    def rest = flakeDistro.substring(prefix.length())
+    return rest ==~ /^\d+$/ ? rest : flakeDistro
+}
+
+// Numeric Ubuntu version for a codename (e.g. jammy -> 22.04).
+def ubuntuVersion(String codename) {
+    def versions = [jammy: "22.04", noble: "24.04"]
+    return versions[codename] ?: codename
+}
+
 def byKind(String kind) {
     return configs().findAll { _, cfg -> cfg.kind == kind }
 }

@@ -68,7 +68,6 @@ def buildSelected(String distroParam = null, String archParam = null) {
                     "SHARED_WS=${root}",
                     "CEPH_DIR=${cephDir}",
                     "ARTIFACTS_DIR=${artifactsDir}",
-                    "PULP_PROJECT_DIR=${root}/pulp-project",
                 ]) {
                     ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
                     dir(cephDir) {
@@ -79,7 +78,6 @@ def buildSelected(String distroParam = null, String archParam = null) {
                     }
                     packageDistro(distro)
                     if (params.PUBLISH_ARTIFACTS) {
-                        pulp.checkoutProject()
                         pulp.publishDistroArtifacts(distro)
                     }
                     archiveArtifacts(

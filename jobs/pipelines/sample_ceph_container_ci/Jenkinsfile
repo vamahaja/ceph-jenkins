@@ -28,7 +28,6 @@ pipeline {
             steps {
                 script {
                     ceph.initEnv()
-                    pulp.checkoutProject()
                 }
             }
         }

@@ -148,20 +148,10 @@ def publish(String distro, String flavor = null) {
     def cfg = config(distro)
     def pubFlavor = flavor ?: (params.FLAVOR ?: "default")
 
-    if (cfg.kind == "rpm") {
-        pulp.publishDistroArtifacts(distro, pubFlavor)
-    } else if (cfg.kind == "deb") {
-        def arch = cfg.arch ?: "x86_64"
-        pulp.configureClient()
-        def artifactPath = "${ceph.sharedWorkspace()}/artifacts/${cfg.version}/${arch}/pool"
-        if (fileExists(artifactPath)) {
-            pulp.publishPackages(
-                artifactPath, cfg.name, cfg.version, arch, pubFlavor
-            )
-        }
-    } else {
+    if (cfg.kind != "rpm" && cfg.kind != "deb") {
         error("Unknown artifact kind '${cfg.kind}' for DISTRO='${distro}'")
     }
+    pulp.publishDistroArtifacts(distro, pubFlavor)
 
     echo "Published: ${env.PULP_SERVER_URL}/pulp/content/repos/ceph/${params.CEPH_BRANCH}/${env.SHA1}/${cfg.name}/${cfg.version}/flavors/${pubFlavor}/"
 }

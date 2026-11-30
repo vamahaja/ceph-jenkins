@@ -26,8 +26,6 @@ jenkins:
   globalNodeProperties:
     - envVars:
         env:
-          - key: "PULP_PROJECT_REPO"
-            value: "https://github.com/vamahaja/pulp-project.git"
           - key: "SHAMAN_CEPH_REPO_URL"
             value: "https://shaman.ceph.com/r/ceph"
           - key: "SHARED_WORKSPACE"

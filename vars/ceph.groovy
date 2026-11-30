@@ -28,7 +28,6 @@ def initEnv() {
     env.SHARED_WS = sharedWorkspace()
     env.CEPH_DIR = "${env.SHARED_WS}/ceph"
     env.ARTIFACTS_DIR = "${env.SHARED_WS}/artifacts"
-    env.PULP_PROJECT_DIR = "${env.SHARED_WS}/pulp-project"
 }
 
 // This pod's Jenkins workspace, on its own volume. Make-dist and Nix state
@@ -38,7 +37,6 @@ def usePodWorkspace() {
     env.SHARED_WS = root
     env.CEPH_DIR = "${root}/ceph"
     env.ARTIFACTS_DIR = "${root}/artifacts"
-    env.PULP_PROJECT_DIR = "${root}/pulp-project"
 }
 
 // OpenShift and Podman agents are a single container (the distro image).

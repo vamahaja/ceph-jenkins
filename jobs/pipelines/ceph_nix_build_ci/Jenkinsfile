@@ -30,12 +30,6 @@ pipeline {
                         }
 
                         checkout scm
-
-                        script {
-                            if (params.PUBLISH_ARTIFACTS) {
-                                pulp.checkoutProject()
-                            }
-                        }
                     }
                 }
 

@@ -43,8 +43,8 @@ def buildSelected(String distroParam = null, String archParam = null) {
         def cfg = config(distro)
         parallelStages[cfg.display] = {
             node(cfg.label) {
-                buildImage(distro)
-                pulp.publishImage()
+                def imageTag = buildImage(distro)
+                pulp.publishImage(imageTag)
             }
         }
     }
@@ -79,8 +79,8 @@ def buildImage(String distro, Map cfg = null) {
     echo "Building Ceph container image for ${cfg.display} ..."
 
     def workDir = env.CEPH_DIR ?: env.SHARED_WS
+    def imageTag = "${env.DISTRO}-${env.RELEASE}-${env.ARCH}-${env.SHA1}"
     dir(workDir) {
-        def imageTag = "${env.DISTRO}-${env.RELEASE}-${env.ARCH}-${env.SHA1}"
         def repoText = libraryResource("containers/ceph.repo.template")
             .replace("@REPO_URL@", env.REPO_URL)
         writeFile file: "ceph.repo", text: repoText
@@ -98,6 +98,7 @@ def buildImage(String distro, Map cfg = null) {
         buildahImages(imageTag)
         echo "Successfully built ${imageTag}"
     }
+    return imageTag
 }
 
 def buildahFrom(String fromImage) {
