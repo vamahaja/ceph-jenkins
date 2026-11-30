@@ -1,6 +1,7 @@
 @Library('ceph-jenkins') _
 
-// Flake RPM pipeline: existing distro agents; Nix runs on-host packaging (mock/hermetic).
+// Flake packaging pipeline: existing distro agents; Nix runs on-host packaging
+// (RPM: mock, Ubuntu noble/jammy DEB: sbuild; both support hermetic).
 
 pipeline {
     agent none
@@ -44,7 +45,7 @@ pipeline {
                 stage("Make Dist") {
                     steps {
                         script {
-                            // Stashes ceph-<version>.tar.bz2 for the distro agents.
+                            // Stashes ceph-<version>.tar.bz2 for the RPM and DEB agents.
                             nix.makeDist()
                         }
                     }
@@ -55,7 +56,8 @@ pipeline {
         stage("Build Artifacts") {
             steps {
                 script {
-                    // Each distro checks out its own tree and unstashes the tarball.
+                    // Each distro (centos9, rocky10, noble, jammy) checks out its own
+                    // tree and unstashes the tarball.
                     nix.buildSelected()
                 }
             }

@@ -30,9 +30,20 @@ def initEnv() {
     }
 }
 
-// Flake packaging uses shared RPM distro entries (centos9, rocky10).
+// Flake packaging uses the shared RPM (centos9, rocky10) and Ubuntu deb
+// (noble, jammy) distro entries.
 def distroConfigs() {
-    return distros.byKind("rpm")
+    return distros.byKind("rpm") + distros.byKind("deb")
+}
+
+def isDeb(String distro) {
+    return config(distro).kind == "deb"
+}
+
+// build-driver.sh step: RPM distros keep their name; Ubuntu uses ubuntu-<codename>.
+def flakeStep(String distro) {
+    def cfg = config(distro)
+    return cfg.kind == "deb" ? "${cfg.name}-${cfg.version}" : distro
 }
 
 def config(String distro) {
@@ -72,9 +83,12 @@ def buildSelected(String distroParam = null, String archParam = null) {
                     ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
                     dir(cephDir) {
                         unstash(distStashName())
-                        // make-dist renders ceph.spec into the tarball only.
-                        // make-srpm.sh skips make-dist when that tarball exists.
-                        extractSpec(env.CEPH_VERSION)
+                        // deb-inner.sh repacks this tarball into the .orig.tar.gz.
+                        if (!isDeb(distro)) {
+                            // make-dist renders ceph.spec into the tarball only.
+                            // make-srpm.sh skips make-dist when that tarball exists.
+                            extractSpec(env.CEPH_VERSION)
+                        }
                     }
                     packageDistro(distro)
                     if (params.PUBLISH_ARTIFACTS) {
@@ -183,7 +197,7 @@ def packageDistro(String distro, String buildMode = null) {
     def invocations = buildDriverInvocations(mode)
     dir(targetDir) {
         invocations.each { modeArgs ->
-            echo "Packaging ${distro}: build-driver.sh ${distro} ${modeArgs}"
+            echo "Packaging ${distro}: build-driver.sh ${flakeStep(distro)} ${modeArgs}"
             runOnHostPackaging(distro, modeArgs)
         }
     }
@@ -197,12 +211,13 @@ def runOnHostPackaging(String distro, String modeArgs) {
     }
 
     // Workspace tree has .git; on-host skips nested thin-image podman.
+    def packager = isDeb(distro) ? "sbuild" : "mock"
     ceph.withBuilder {
         ceph.withNixState {
             withNixPath {
-                sh "command -v mock"
+                sh "command -v ${packager}"
                 withEnv(["CEPH_VERSION=${env.CEPH_VERSION}"]) {
-                    sh "${nixBin()} develop .#packages -c ./nix/build-driver.sh ${distro} ${modeArgs}"
+                    sh "${nixBin()} develop .#packages -c ./nix/build-driver.sh ${flakeStep(distro)} ${modeArgs}"
                 }
             }
         }
@@ -216,11 +231,32 @@ def syncDir(String src, String dest) {
     sh "mkdir -p '${dest}' && rsync -a '${src}/' '${dest}/'"
 }
 
+// nix/deb-inner.sh writes .deb/.dsc/.changes to debs/ubuntu-<codename>/ and the
+// hermetic lock/repo to debs/hermetic/ubuntu-<codename>/. Layout matches
+// pulp.publishDistroArtifacts: <artifacts>/<codename>/<arch>.
+def collectDebArtifacts(String distro) {
+    def cfg = config(distro)
+    def step = flakeStep(distro)
+    def arch = cfg.arch ?: "x86_64"
+    def outDir = "${env.ARTIFACTS_DIR}/${cfg.version}"
+    def debsDir = "${env.CEPH_DIR}/debs"
+
+    ceph.withBuilder {
+        sh "mkdir -p '${outDir}/${arch}' '${outDir}/hermetic'"
+        syncDir("${debsDir}/${step}", "${outDir}/${arch}")
+        syncDir("${debsDir}/hermetic/${step}", "${outDir}/hermetic")
+    }
+}
+
 def collectArtifacts(String distro) {
     def cephDir = env.CEPH_DIR
     def artifactsDir = env.ARTIFACTS_DIR
     if (!cephDir || !artifactsDir) {
         error("CEPH_DIR and ARTIFACTS_DIR must be set")
+    }
+    if (isDeb(distro)) {
+        collectDebArtifacts(distro)
+        return
     }
     def outDir = "${artifactsDir}/${distro}"
     def rpmbuild = "${cephDir}/rpmbuild"

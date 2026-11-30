@@ -1,6 +1,9 @@
 pipelineJob("ceph-nix-build-pipeline") {
     displayName("Ceph: Nix Build Pipeline")
-    description("Ceph RPMs via flake.nix: make-dist + on-host mock/hermetic.")
+    description(
+        "Ceph RPMs (mock) and Ubuntu DEBs (sbuild) via flake.nix: " +
+        "make-dist + on-host packaging/hermetic."
+    )
 
     definition {
         cpsScm {
@@ -28,8 +31,8 @@ pipelineJob("ceph-nix-build-pipeline") {
             )
             stringParam(
                 "DISTRO",
-                "centos9 rocky10",
-                "Space-separated flake distro apps (centos9 rocky10)"
+                "centos9 rocky10 noble jammy",
+                "Space-separated flake distro apps (centos9 rocky10 noble jammy)"
             )
             stringParam("ARCH", "x86_64", "Architecture to build for")
             choiceParam(
