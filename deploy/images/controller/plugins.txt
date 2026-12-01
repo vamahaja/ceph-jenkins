@@ -1,6 +1,7 @@
 ansicolor
 conditional-buildstep
-configuration-as-code
+# SECURITY-4429: pin past 2147.v8a_8d38668c72 (advisory 2026-11-25).
+configuration-as-code:2148.v9d0c041b_a_13c
 docker-commons
 docker-java-api
 docker-plugin
@@ -14,7 +15,11 @@ matrix-auth
 pipeline-graph-view
 pipeline-utility-steps
 rebuild
+# SECURITY-4278: pin past 1436.v1082791135e4 (advisory 2026-11-25).
+script-security:1436.1438.v3dc5ef7d16f2
 ssh-slaves
 timestamper
 ws-cleanup
 workflow-aggregator
+# SECURITY-4152: pin past 4403.v471713a_cea_19 (advisory 2026-11-25).
+workflow-cps:4403.4405.va_b_cdb_b_d0b_89f

@@ -49,7 +49,7 @@ unclassified:
   ansiColorBuildWrapper:
     globalColorMapName: "xterm"
   # Shared library (repo-root vars/) for helpers
-  # (ceph.*, distros.*, pulp.*, artifacts.*, containers.*, nix.*).
+  # (workspace.*, ceph.*, distros.*, pulp.*, artifacts.*, containers.*, nix.*).
   globalLibraries:
     libraries:
       - name: "ceph-jenkins"
@@ -60,7 +60,8 @@ unclassified:
         retriever:
           modernSCM:
             scm:
-              git:
+              # gitSource replaced obsolete git (JCasC warning).
+              gitSource:
                 remote: "https://github.com/vamahaja/ceph-jenkins.git"
                 traits:
                   - "gitBranchDiscovery"
