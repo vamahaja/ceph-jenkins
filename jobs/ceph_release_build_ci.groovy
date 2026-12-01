@@ -1,5 +1,5 @@
-pipelineJob("ceph-nix-build-pipeline") {
-    displayName("Ceph: Nix Build Pipeline")
+pipelineJob("ceph-release-build-ci") {
+    displayName("Ceph: Release Build")
     description(
         "Ceph RPMs (mock) and Ubuntu DEBs (sbuild) via flake.nix: " +
         "make-dist + on-host packaging/hermetic."
@@ -15,7 +15,7 @@ pipelineJob("ceph-nix-build-pipeline") {
                     branches("main")
                 }
             }
-            scriptPath("jobs/pipelines/ceph_nix_build_ci/Jenkinsfile")
+            scriptPath("jobs/pipelines/ceph_release_build_ci/Jenkinsfile")
         }
 
         parameters {

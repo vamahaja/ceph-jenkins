@@ -1,5 +1,5 @@
-pipelineJob("sample-ceph-container-pipeline") {
-    displayName("Test: Sample Ceph Container Pipeline")
+pipelineJob("ceph-dev-container-ci") {
+    displayName("Ceph: Dev Container Build")
     description("A sample job to verify the Ceph container build creation.")
     
     definition {
@@ -13,7 +13,7 @@ pipelineJob("sample-ceph-container-pipeline") {
                     branches("main")
                 }
             }
-            scriptPath("jobs/pipelines/sample_ceph_container_ci/Jenkinsfile")
+            scriptPath("jobs/pipelines/ceph_dev_container_ci/Jenkinsfile")
         }
 
         // Add the required parameters for the job
