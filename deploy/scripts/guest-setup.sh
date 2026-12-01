@@ -22,6 +22,7 @@ chmod 440 /etc/sudoers.d/jenkins
 echo 'jenkins:jenkins' | chpasswd
 mkdir -p /etc/ssh/sshd_config.d
 printf '%s\n' 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/00-jenkins-password.conf
+rm -f /etc/ssh/sshd_config.d/99-jenkins-password.conf
 rm -f /etc/ssh/sshd_config.d/50-cloud-init.conf
 home_disk=""
 for _ in $(seq 1 30); do
