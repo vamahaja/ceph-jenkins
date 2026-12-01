@@ -57,13 +57,12 @@ persistence:
     storageClass: ""
     accessModes:
       - ReadWriteOnce
-  # Required RWX PVC mounted by build-agent templates at /workspace.
-  sharedWorkspace:
-    size: 100Gi
-    # Must support ReadWriteMany (multi-agent mounts).
+  jobs:
+    enabled: true
+    size: 1Ti
     storageClass: ""
     accessModes:
-      - ReadWriteMany
+      - ReadWriteOnce
 
 # Populate via helm --set-file (see README). Required for install.
 cascBaseContent: ""

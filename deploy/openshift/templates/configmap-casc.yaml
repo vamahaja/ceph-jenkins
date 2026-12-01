@@ -1,7 +1,6 @@
 {{- if and .Values.cascBaseContent .Values.cascCloudsContent }}
 {{- $serviceName := include "ceph-jenkins.fullname" . }}
 {{- $serviceAccountName := include "ceph-jenkins.serviceAccountName" . }}
-{{- $sharedWorkspaceClaim := printf "%s-shared-workspace" $serviceName }}
 {{- $agentPrefix := default "" .Values.agentImages.prefix }}
 {{- /* Ensure prefix ends with / when non-empty so image refs concatenate cleanly */ -}}
 {{- if and $agentPrefix (not (hasSuffix "/" $agentPrefix)) }}
@@ -19,7 +18,6 @@
     | replace "__JENKINS_NAMESPACE__" .Release.Namespace
     | replace "__JENKINS_SERVICE__" $serviceName
     | replace "__JENKINS_SERVICE_ACCOUNT__" $serviceAccountName
-    | replace "__SHARED_WORKSPACE_CLAIM__" $sharedWorkspaceClaim
     | replace "__AGENT_IMAGE_PREFIX__" $agentPrefix
     | replace "__AGENT_IMAGE_TAG__" $agentTag
     | replace "__AGENT_IMAGE_PULL_SECRETS__" $pullSecrets }}

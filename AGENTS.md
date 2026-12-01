@@ -38,6 +38,7 @@ Pipelines:
 
 - Shared library files are global vars: each starts with a `// Global var ... from the ceph-jenkins shared library.` comment and exposes top-level `def` functions. Keep that style, and reuse `distros.groovy` for distro identity instead of duplicating it.
 - `ceph.sharedWorkspace()` errors unless the `SHARED_WORKSPACE` env var is set. It comes from `globalNodeProperties` in `casc/base.yaml`; keep it defined when changing workspace logic.
+- On OpenShift, the Jenkins controller uses two distinct PVCs: `ceph-jenkins-home` (for configuration, plugins, and credentials) and `ceph-jenkins-jobs` (default 1Ti, mounted at `/var/jenkins_home/jobs` for build logs, jobs, and archived package artifacts). This prevents massive Ceph build packages from causing disk exhaustion on the controller. Agents run build jobs on isolated high-performance local disks (RWO `dynamicPVC` on pods, RBD block disks on VMs) and transfer dist tarballs via `stash/unstash`.
 - Ceph build pipelines are declarative and generally use `agent none`, `skipDefaultCheckout()`, `timestamps()` and `ansiColor`; initialize state with the helper appropriate to the pipeline (for example `ceph.initEnv()` or `nix.initEnv()`). Teuthology pipelines instead declare a dedicated top-level agent rather than `agent none`.
 - Keep job parameters in `jobs/*.groovy` and pipeline logic in the Jenkinsfile. Keep reusable logic in `vars/`.
 - Containerfiles follow the existing per-distro layout. Run containers as non-root and use minimal base images.

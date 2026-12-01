@@ -1,7 +1,7 @@
 # OpenShift/Kubernetes cloud agents (in-cluster).
 #
 # Helm substitutes release-scoped placeholders for namespace, Service name,
-# ServiceAccount, shared-workspace PVC claim, agent image prefix/tag, and optional pull secrets.
+# ServiceAccount, agent image prefix/tag, and optional pull secrets.
 #
 # Each template is one container named jnlp (the Kubernetes plugin default). The
 # image is the distro agent, which has jenkins-agent on PATH; command launches it.

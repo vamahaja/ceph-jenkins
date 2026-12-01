@@ -13,7 +13,7 @@ Uses shared Casc from [`casc/base.yaml`](../../casc/base.yaml) plus one agent fi
 - Helm 3
 - Controller and agent images built and pushed to a registry the cluster can pull. The pod install uses every agent image. The hybrid install uses the controller and the seed image; build agents boot cloud images
 - Real `properties.yaml` (see repo `properties.yaml` template)
-- A StorageClass that supports **ReadWriteMany** for the required shared-workspace PVC
+- A StorageClass that supports **ReadWriteOnce** (default) or a custom StorageClass for the dedicated jobs PVC
 - Hybrid only: OpenShift Virtualization and CDI (`virtualmachines.kubevirt.io`, `datavolumes.cdi.kubevirt.io`)
 
 ## Casc layout
@@ -111,9 +111,9 @@ Each build VM imports a distro cloud image and cloud-init installs the same pack
 
 Permanent node names are `virt-<label>`. `labelString` stays the existing label and `remoteFS` is `/home/jenkins`. Build VMs are 16 vCPUs and 64 GB of RAM (`ALLOCATED_CPUS=16`) with a 300 GB home disk. Cloud-init formats that disk and mounts it at `/home/jenkins`. The seed pod is unchanged and does not use that disk.
 
-The shared-workspace PVC is **required** (RWX) for pod build agents, which mount it at `/workspace`. Hybrid build VMs do not mount that claim. Set `persistence.sharedWorkspace.storageClass` to an RWX-capable class if the cluster default does not support `ReadWriteMany`. `virtAgents.storageClass` must support `volumeMode: Block` for the per-VM home disks.
+The dedicated jobs PVC is mounted at `/var/jenkins_home/jobs` to decouple job builds, consoles, and archives from the main home directory. This PVC defaults to `1Ti` and uses `ReadWriteOnce` (RWO) storage. You can configure its storage class with `persistence.jobs.storageClass` if the default StorageClass needs to be overridden. `virtAgents.storageClass` must support `volumeMode: Block` for the per-VM home disks.
 
-The chart fills namespace, Jenkins Service name, ServiceAccount, shared-workspace PVC name, and agent image prefix/tag/pull-secrets in the Casc file you pass. Keep the `__JENKINS_*__` / `__AGENT_*__` / `__SHARED_WORKSPACE_CLAIM__` tokens if you supply a custom clouds file.
+The chart fills namespace, Jenkins Service name, ServiceAccount, and agent image prefix/tag/pull-secrets in the Casc file you pass. Keep the `__JENKINS_*__` / `__AGENT_*__` tokens if you supply a custom clouds file.
 
 ### Optional values
 
@@ -126,8 +126,10 @@ The chart fills namespace, Jenkins Service name, ServiceAccount, shared-workspac
 | `route.host` | Fixed Route hostname (empty = OpenShift default) |
 | `route.tls.enabled` | TLS on the Route (default `true`, edge termination) |
 | `persistence.home.size` | Jenkins home PVC size (default `20Gi`) |
-| `persistence.sharedWorkspace.size` | Shared workspace PVC (default `100Gi`, `ReadWriteMany`) |
-| `persistence.sharedWorkspace.storageClass` | StorageClass for RWX |
+| `persistence.jobs.enabled` | Enable dedicated jobs volume (default `true`) |
+| `persistence.jobs.size` | Dedicated jobs volume size (default `1Ti`) |
+| `persistence.jobs.storageClass` | StorageClass for jobs volume (empty = cluster default) |
+| `persistence.jobs.accessModes` | Access modes for jobs volume (default `[ReadWriteOnce]`) |
 | `propertiesExistingSecret` | Use a pre-created Secret instead of `--set-file propertiesContent` |
 | `rbac.create` | Role/RoleBinding for Kubernetes agent pods (default `true`) |
 | `validate` | Require Casc/seed/properties inputs (default `true`; set `false` to render RBAC-only) |
@@ -177,7 +179,7 @@ helm upgrade --install ceph-jenkins ./deploy/openshift \
 
 Each template is **one container** named `jnlp`. The image is the agent (`ceph-jenkins-make-dist-agent` and the distro agent images), which contains `jenkins-agent` and `agent.jar` copied from `jenkins/inbound-agent`. The pod `command` is `jenkins-agent`, so checkout, git, and Nix share that container's CPU and memory. `agentInjection` is not used: its `set-up-jenkins-agent` init container has no resource requests and fails this cluster's ResourceQuota.
 
-Build agents set `workingDir` and `HOME` to `/home/jenkins/workspace`. Each build pod gets its own `dynamicPVC` workspace volume (`ReadWriteOnce`, `100Gi`), mounted at that working directory and deleted with the pod. The cluster default StorageClass is used. The seed agent uses the same path on the default emptyDir. The Nix pipeline keeps Make Dist on that pod disk and copies `ceph-<version>.tar.bz2` to the distro agents with `stash`. The chart still creates the shared-workspace PVC for the controller mount; build agents do not mount it.
+Build agents set `workingDir` and `HOME` to `/home/jenkins/workspace`. Each build pod gets its own `dynamicPVC` workspace volume (`ReadWriteOnce`, `100Gi`), mounted at that working directory and deleted with the pod. The cluster default StorageClass is used. The seed agent uses the same path on the default emptyDir. The Nix pipeline keeps Make Dist on that pod disk and copies `ceph-<version>.tar.bz2` to the distro agents with `stash`.
 
 Agent pods use the chart ServiceAccount (via `__JENKINS_SERVICE_ACCOUNT__` in Casc), not `default`. CentOS, Rocky, Ubuntu, and buildah agents are **privileged** (`sudo` package installs, or buildah). Grant an SCC that allows privileged pods to that ServiceAccount, or avoid those labels on restricted clusters:
 
@@ -206,6 +208,6 @@ oc get route ceph-jenkins -n ceph-jenkins -o jsonpath='{.spec.host}{"\n"}'
 | Secret (`properties.yaml`) | `/var/jenkins_home/casc_configs/03-properties.yaml` |
 | ConfigMap (`seed.groovy`) | `/var/jenkins_home/seed.groovy` |
 | PVC home | `/var/jenkins_home` |
-| PVC shared workspace | `/workspace` |
+| PVC jobs | `/var/jenkins_home/jobs` |
 
 There is **no** `podman.sock` mount on OpenShift. Pod security uses an empty `podSecurityContext` so OpenShift can assign an allowed UID/GID range (avoid hardcoded `fsGroup: 1000`).

@@ -48,6 +48,10 @@ spec:
           volumeMounts:
             - name: jenkins-home
               mountPath: /var/jenkins_home
+            {{- if .Values.persistence.jobs.enabled }}
+            - name: jobs
+              mountPath: /var/jenkins_home/jobs
+            {{- end }}
             - name: casc
               mountPath: /var/jenkins_home/casc_configs/01-base.yaml
               subPath: 01-base.yaml
@@ -64,8 +68,6 @@ spec:
               mountPath: /var/jenkins_home/seed.groovy
               subPath: seed.groovy
               readOnly: true
-            - name: shared-workspace
-              mountPath: /workspace
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           # TCP probes: /login may return 403 (auth required), which fails httpGet
@@ -91,6 +93,11 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.persistence.jobs.enabled }}
+        - name: jobs
+          persistentVolumeClaim:
+            claimName: {{ include "ceph-jenkins.fullname" . }}-jobs
+        {{- end }}
         - name: casc
           configMap:
             name: {{ include "ceph-jenkins.fullname" . }}-casc
@@ -100,9 +107,6 @@ spec:
         - name: seed
           configMap:
             name: {{ include "ceph-jenkins.fullname" . }}-seed
-        - name: shared-workspace
-          persistentVolumeClaim:
-            claimName: {{ include "ceph-jenkins.fullname" . }}-shared-workspace
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

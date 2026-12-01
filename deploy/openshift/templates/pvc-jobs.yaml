@@ -1,0 +1,17 @@
+{{- if .Values.persistence.jobs.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "ceph-jenkins.fullname" . }}-jobs
+  labels:
+    {{- include "ceph-jenkins.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.jobs.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.jobs.size }}
+  {{- if .Values.persistence.jobs.storageClass }}
+  storageClassName: {{ .Values.persistence.jobs.storageClass | quote }}
+  {{- end }}
+{{- end }}
