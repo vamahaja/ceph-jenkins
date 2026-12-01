@@ -1,44 +1,6 @@
 // Global var `ceph` from the ceph-jenkins shared library.
 
 
-// Per-run id so concurrent builds do not share one directory on the RWX volume.
-def runId() {
-    def job = env.JOB_NAME
-    def build = env.BUILD_NUMBER
-    if (!job || !build) {
-        error("JOB_NAME and BUILD_NUMBER are required for a per-run shared workspace")
-    }
-    def jobId = job.replaceAll("[^A-Za-z0-9._-]", "_")
-    return "${jobId}/${build}"
-}
-
-def sharedWorkspace() {
-    if (!env.SHARED_WORKSPACE) {
-        error("SHARED_WORKSPACE is not set (configure via Casc globalNodeProperties)")
-    }
-    return "${env.SHARED_WORKSPACE}/${runId()}"
-}
-
-// Prefer env from initEnv(); fall back so post/cleanup never NPEs.
-def resolveSharedWorkspace() {
-    return env.SHARED_WS ?: sharedWorkspace()
-}
-
-def initEnv() {
-    env.SHARED_WS = sharedWorkspace()
-    env.CEPH_DIR = "${env.SHARED_WS}/ceph"
-    env.ARTIFACTS_DIR = "${env.SHARED_WS}/artifacts"
-}
-
-// This pod's Jenkins workspace, on its own volume. Make-dist and Nix state
-// stay here; distro agents receive the tarball by stash.
-def usePodWorkspace() {
-    def root = pwd()
-    env.SHARED_WS = root
-    env.CEPH_DIR = "${root}/ceph"
-    env.ARTIFACTS_DIR = "${root}/artifacts"
-}
-
 // OpenShift and Podman agents are a single container (the distro image).
 // OpenShift names it jnlp and runs jenkins-agent; Podman attaches to bash.
 def withBuilder(Closure body) {

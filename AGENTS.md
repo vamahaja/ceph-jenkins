@@ -18,7 +18,7 @@ Ceph Jenkins: configuration-as-code and deployment tooling for a containerized J
 | `deploy/scripts/` | Guest setup and Nix install helpers. |
 | `jobs/*.groovy` | Job DSL definitions (job names, parameters, SCM pointing at a Jenkinsfile). Picked up by `jobs/seed.groovy` via `jobs/*.groovy`. |
 | `jobs/pipelines/<job>/Jenkinsfile` | Declarative pipelines (and helper shell scripts) for each job. |
-| `vars/*.groovy` | Jenkins shared library global vars: `ceph`, `artifacts`, `containers`, `distros`, `nix`, `pulp`. |
+| `vars/*.groovy` | Jenkins shared library global vars: `workspace`, `ceph`, `artifacts`, `containers`, `distros`, `nix`, `pulp`. |
 | `resources/` | Shared library resources (e.g. `containers/ceph.repo.template`). |
 | `properties.yaml` | Template for environment config and secrets. Copy it to `$HOME/jenkins_config/properties.yaml` and edit the copy. |
 
@@ -26,7 +26,7 @@ Ceph Jenkins: configuration-as-code and deployment tooling for a containerized J
 
 1. JCasC (`casc/base.yaml`) starts Jenkins and registers the `ceph-jenkins` shared library (this repo, `main`).
 2. The `job-dsl-seed` job (`jobs/seed.groovy`, label `ceph-seed-agent`) runs `jobs/*.groovy` to create pipeline jobs.
-3. Build and container Jenkinsfiles start with `@Library('ceph-jenkins') _` and call shared library vars, for example `ceph.initEnv()`, `artifacts.buildSelected()`, and `pulp.*`; the Teuthology Jenkinsfiles use dedicated agents and do not load this library.
+3. Build and container Jenkinsfiles start with `@Library('ceph-jenkins') _` and call shared library vars, for example `workspace.initEnv()`, `artifacts.buildSelected()`, and `pulp.*`; the Teuthology Jenkinsfiles use dedicated agents and do not load this library.
 4. Agent labels map to images or VM nodes: `ceph-seed-agent`, `ceph-make-dist-agent`, `ceph-build-{centos9,rocky10,ubuntu-noble,ubuntu-jammy,buildah}-agent`. A new containerized build distro normally needs a Containerfile, an entry in `vars/distros.groovy`, and labels in the applicable `casc/clouds-*.yaml`; a hybrid VM agent also needs `casc/cloud-openshift-virt.yaml` and matching `deploy/virtual-machines/` assets.
 
 Pipelines:
@@ -37,9 +37,9 @@ Pipelines:
 ## Conventions
 
 - Shared library files are global vars: each starts with a `// Global var ... from the ceph-jenkins shared library.` comment and exposes top-level `def` functions. Keep that style, and reuse `distros.groovy` for distro identity instead of duplicating it.
-- `ceph.sharedWorkspace()` errors unless the `SHARED_WORKSPACE` env var is set. It comes from `globalNodeProperties` in `casc/base.yaml`; keep it defined when changing workspace logic.
+- `workspace.sharedWorkspace()` errors unless the `SHARED_WORKSPACE` env var is set. It comes from `globalNodeProperties` in `casc/base.yaml`; keep it defined when changing workspace logic. Paths are always `${SHARED_WORKSPACE}/${JOB_NAME}/${BUILD_NUMBER}` (or `${pwd()}/${BUILD_NUMBER}` via `workspace.podWorkspace()` / `usePodWorkspace()`) so concurrent and sequential builds never share a Ceph checkout on permanent VM agents.
 - On OpenShift, the Jenkins controller uses two distinct PVCs: `ceph-jenkins-home` (for configuration, plugins, and credentials) and `ceph-jenkins-jobs` (default 1Ti, mounted at `/var/jenkins_home/jobs` for build logs, jobs, and archived package artifacts). This prevents massive Ceph build packages from causing disk exhaustion on the controller. Agents run build jobs on isolated high-performance local disks (RWO `dynamicPVC` on pods, RBD block disks on VMs) and transfer dist tarballs via `stash/unstash`.
-- Ceph build pipelines are declarative and generally use `agent none`, `skipDefaultCheckout()`, `timestamps()` and `ansiColor`; initialize state with the helper appropriate to the pipeline (for example `ceph.initEnv()` or `nix.initEnv()`). Teuthology pipelines instead declare a dedicated top-level agent rather than `agent none`.
+- Ceph build pipelines are declarative and generally use `agent none`, `skipDefaultCheckout()`, `timestamps()` and `ansiColor`; initialize state with the helper appropriate to the pipeline (for example `workspace.initEnv()` or `nix.initEnv()`). Teuthology pipelines instead declare a dedicated top-level agent rather than `agent none`.
 - Keep job parameters in `jobs/*.groovy` and pipeline logic in the Jenkinsfile. Keep reusable logic in `vars/`.
 - Containerfiles follow the existing per-distro layout. Run containers as non-root and use minimal base images.
 - Shell scripts under `deploy/` use `#!/bin/bash` with `set -euo pipefail`; new scripts should follow this (the Teuthology scripts use `set -eux`).

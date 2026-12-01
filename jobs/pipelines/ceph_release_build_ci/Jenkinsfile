@@ -25,12 +25,14 @@ pipeline {
                 stage("Checkout Repositories") {
                     steps {
                         script {
-                            // Pod disk, not the shared /workspace claim.
-                            ceph.usePodWorkspace()
+                            // Per-build dir under this agent's disk (BUILD_NUMBER).
+                            workspace.usePodWorkspace()
                             nix.initEnv()
                         }
 
-                        checkout scm
+                        dir("${env.SHARED_WS}") {
+                            checkout scm
+                        }
                     }
                 }
 

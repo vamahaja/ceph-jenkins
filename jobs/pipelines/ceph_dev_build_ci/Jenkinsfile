@@ -29,7 +29,7 @@ pipeline {
                 stage("Checkout Repositories") {
                     steps {
                         script {
-                            ceph.initEnv()
+                            workspace.initEnv()
                             artifacts.initEnv()
                         }
 
@@ -103,8 +103,8 @@ pipeline {
         always {
             node("ceph-make-dist-agent") {
                 script {
-                    // May run before ceph.initEnv(); never NPE on SHARED_WS.
-                    def sharedWs = ceph.resolveSharedWorkspace()
+                    // May run before workspace.initEnv(); never NPE on SHARED_WS.
+                    def sharedWs = workspace.resolveSharedWorkspace()
                     ws(sharedWs) {
                         if (fileExists("artifacts")) {
                             echo "Archiving RPMs and DEBs ..."

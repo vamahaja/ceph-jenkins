@@ -27,7 +27,7 @@ pipeline {
 
             steps {
                 script {
-                    ceph.initEnv()
+                    workspace.initEnv()
                 }
             }
         }
@@ -45,7 +45,7 @@ pipeline {
         always {
             node("ceph-make-dist-agent") {
                 script {
-                    def sharedWs = ceph.resolveSharedWorkspace()
+                    def sharedWs = workspace.resolveSharedWorkspace()
                     ws(sharedWs) {
                         echo "Cleaning up shared workspace ${sharedWs} ..."
                         cleanWs(disableDeferredWipeout: true, deleteDirs: true)

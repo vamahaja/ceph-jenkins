@@ -11,10 +11,8 @@ def config(String distro) {
 
 def initEnv() {
     // Recompute from JOB_NAME/BUILD_NUMBER; do not trust a shared env.SHARED_WS.
-    def sharedWs = ceph.sharedWorkspace()
-    env.SHARED_WS = sharedWs
-    env.CEPH_DIR = "${sharedWs}/ceph"
-    env.ARTIFACTS_DIR = "${sharedWs}/artifacts"
+    workspace.initEnv()
+    def sharedWs = env.SHARED_WS
     if (!env.SHAMAN_CEPH_REPO_URL) {
         error("SHAMAN_CEPH_REPO_URL is not set (configure via Casc globalNodeProperties)")
     }
@@ -69,7 +67,7 @@ def packageDistro(String distro) {
 
 def buildRpm(String distro, Map cfg = null) {
     cfg = cfg ?: config(distro)
-    def sharedWs = ceph.sharedWorkspace()
+    def sharedWs = workspace.sharedWorkspace()
     def rpmBuildArea = "${sharedWs}/rpm/${distro}"
     def releaseBuildArea = "${sharedWs}/release/${distro}"
 
@@ -90,7 +88,7 @@ def buildRpm(String distro, Map cfg = null) {
 
 def collectRpmArtifacts(String distro, Map cfg = null, String rpmBuildArea = null) {
     cfg = cfg ?: config(distro)
-    def sharedWs = ceph.sharedWorkspace()
+    def sharedWs = workspace.sharedWorkspace()
     def buildArea = rpmBuildArea ?: "${sharedWs}/rpm/${distro}"
     echo "RPMs for ${cfg.display} built successfully! Archiving ..."
     dir("${sharedWs}/artifacts/${distro}") {
@@ -108,7 +106,7 @@ def collectRpmArtifacts(String distro, Map cfg = null, String rpmBuildArea = nul
 def buildDeb(String distro, Map cfg = null) {
     cfg = cfg ?: config(distro)
     def arch = cfg.arch ?: "x86_64"
-    def sharedWs = ceph.sharedWorkspace()
+    def sharedWs = workspace.sharedWorkspace()
     def debBuildArea = "${sharedWs}/deb/${cfg.version}"
     def releaseBuildArea = "${sharedWs}/release/${cfg.version}"
 
@@ -130,7 +128,7 @@ def buildDeb(String distro, Map cfg = null) {
 def collectDebArtifacts(String distro, Map cfg = null, String releaseBuildArea = null) {
     cfg = cfg ?: config(distro)
     def arch = cfg.arch ?: "x86_64"
-    def sharedWs = ceph.sharedWorkspace()
+    def sharedWs = workspace.sharedWorkspace()
     def releaseArea = releaseBuildArea ?: "${sharedWs}/release/${cfg.version}"
     echo "DEBs for ${cfg.display} built successfully! Archiving ..."
     dir("${sharedWs}/artifacts/${cfg.version}/${arch}") {

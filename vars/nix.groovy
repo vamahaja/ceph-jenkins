@@ -70,34 +70,43 @@ def buildSelected(String distroParam = null, String archParam = null) {
         def cfg = config(distro)
         parallelStages[cfg.display] = {
             node(cfg.label) {
-                // Private tree per distro. The make-dist tarball is copied in;
-                // rpmbuild is not the shared checkout.
-                def root = "${pwd()}/dist/${distro}"
+                // Private tree per build + distro. Permanent VM agents reuse
+                // pwd(); nest under BUILD_NUMBER so concurrent/sequential runs
+                // do not share the Ceph checkout or packaging state.
+                def runRoot = workspace.podWorkspace()
+                def root = "${runRoot}/dist/${distro}"
                 def cephDir = "${root}/ceph"
                 def artifactsDir = "${root}/artifacts"
-                withEnv([
-                    "SHARED_WS=${root}",
-                    "CEPH_DIR=${cephDir}",
-                    "ARTIFACTS_DIR=${artifactsDir}",
-                ]) {
-                    ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
-                    dir(cephDir) {
-                        unstash(distStashName())
-                        // deb-inner.sh repacks this tarball into the .orig.tar.gz.
-                        if (!isDeb(distro)) {
-                            // make-dist renders ceph.spec into the tarball only.
-                            // make-srpm.sh skips make-dist when that tarball exists.
-                            extractSpec(env.CEPH_VERSION)
+                try {
+                    withEnv([
+                        "SHARED_WS=${root}",
+                        "CEPH_DIR=${cephDir}",
+                        "ARTIFACTS_DIR=${artifactsDir}",
+                    ]) {
+                        ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
+                        dir(cephDir) {
+                            unstash(distStashName())
+                            // deb-inner.sh repacks this tarball into the .orig.tar.gz.
+                            if (!isDeb(distro)) {
+                                // make-dist renders ceph.spec into the tarball only.
+                                // make-srpm.sh skips make-dist when that tarball exists.
+                                extractSpec(env.CEPH_VERSION)
+                            }
+                        }
+                        packageDistro(distro)
+                        dir(runRoot) {
+                            archiveArtifacts(
+                                artifacts: "dist/${distro}/artifacts/**",
+                                allowEmptyArchive: true
+                            )
+                        }
+                        if (params.PUBLISH_ARTIFACTS) {
+                            pulp.publishDistroArtifacts(distro)
                         }
                     }
-                    packageDistro(distro)
-                    if (params.PUBLISH_ARTIFACTS) {
-                        pulp.publishDistroArtifacts(distro)
-                    }
-                    archiveArtifacts(
-                        artifacts: "dist/${distro}/artifacts/**",
-                        allowEmptyArchive: true
-                    )
+                } finally {
+                    echo "Cleaning up per-build workspace ${runRoot} ..."
+                    sh "rm -rf '${runRoot}'"
                 }
             }
         }
