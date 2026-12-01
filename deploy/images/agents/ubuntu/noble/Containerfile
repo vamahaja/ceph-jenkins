@@ -33,6 +33,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     curl \
     reprepro \
+    sbuild \
+    schroot \
     apt-utils \
     ca-certificates && \
     apt-get clean && \
@@ -48,7 +50,8 @@ RUN userdel -r ubuntu 2>/dev/null || true && \
 # Create the Jenkins user and group to match the host
 RUN groupadd -g ${GROUP_ID} ${USER_NAME} || true && \
     useradd -u ${USER_ID} -g ${GROUP_ID} -m ${USER_NAME} && \
-    echo "${USER_NAME} ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+    echo "${USER_NAME} ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers && \
+    (getent group sbuild >/dev/null && usermod -a -G sbuild ${USER_NAME} || true)
 
 # Set up the working directory and ownership
 # OpenShift random UID needs /home/jenkins traversable for the shared-workspace PVC.

@@ -13,6 +13,7 @@ fi
 groupmod -n jenkins "$(id -gn jenkins)" 2>/dev/null || true
 usermod -u 1000 -g 1000 -s /bin/bash jenkins
 getent group mock >/dev/null && usermod -a -G mock jenkins || true
+getent group sbuild >/dev/null && usermod -a -G sbuild jenkins || true
 # Rootless podman maps image UIDs through these ranges. Without them, pulling
 # a bootstrap image fails on files such as /var/spool/mail (gid 12).
 grep -q '^jenkins:' /etc/subuid || usermod --add-subuids 100000-165535 jenkins
