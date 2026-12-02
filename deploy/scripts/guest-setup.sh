@@ -14,6 +14,28 @@ groupmod -n jenkins "$(id -gn jenkins)" 2>/dev/null || true
 usermod -u 1000 -g 1000 -s /bin/bash jenkins
 getent group mock >/dev/null && usermod -a -G mock jenkins || true
 getent group sbuild >/dev/null && usermod -a -G sbuild jenkins || true
+# Sepia Virt has no IPv6 route; force IPv4 and use azure.archive.ubuntu.com.
+echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
+if [ -x /usr/bin/mmdebstrap ] && [ ! -e /usr/bin/mmdebstrap.real ]; then
+  mv /usr/bin/mmdebstrap /usr/bin/mmdebstrap.real
+  cat > /usr/bin/mmdebstrap <<'WRAP'
+#!/bin/bash
+exec /usr/bin/mmdebstrap.real --aptopt='Acquire::ForceIPv4 "true"' "$@"
+WRAP
+  chmod 755 /usr/bin/mmdebstrap
+fi
+if [ -f /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  if [ "${ID:-}" = ubuntu ] && [ -n "${VERSION_CODENAME:-}" ]; then
+    cat > /etc/apt/sources.list <<EOF
+deb http://azure.archive.ubuntu.com/ubuntu ${VERSION_CODENAME} main restricted universe multiverse
+deb http://azure.archive.ubuntu.com/ubuntu ${VERSION_CODENAME}-updates main restricted universe multiverse
+deb http://azure.archive.ubuntu.com/ubuntu ${VERSION_CODENAME}-security main restricted universe multiverse
+deb http://azure.archive.ubuntu.com/ubuntu ${VERSION_CODENAME}-backports main restricted universe multiverse
+EOF
+  fi
+fi
 # Rootless podman maps image UIDs through these ranges. Without them, pulling
 # a bootstrap image fails on files such as /var/spool/mail (gid 12).
 grep -q '^jenkins:' /etc/subuid || usermod --add-subuids 100000-165535 jenkins

@@ -39,6 +39,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mmdebstrap \
     apt-utils \
     ca-certificates && \
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 && \
+    mv /usr/bin/mmdebstrap /usr/bin/mmdebstrap.real && \
+    printf '%s\n' '#!/bin/bash' \
+      'exec /usr/bin/mmdebstrap.real --aptopt='\''Acquire::ForceIPv4 "true"'\'' "$@"' \
+      > /usr/bin/mmdebstrap && \
+    chmod 755 /usr/bin/mmdebstrap && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

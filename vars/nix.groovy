@@ -251,14 +251,21 @@ def runOnHostPackaging(String distro, String modeArgs) {
                 sh "command -v ${packager}"
                 // Sticky workspace TMPDIR (not nix's 0700 /tmp/nix-shell.* or root
                 // /tmp); clear PERL5LIB/PATH so host sbuild beats nixpkgs dpkg.
+                // Default UBUNTU_MIRROR to azure; ForceIPv4 comes from the agent.
                 def packTmp = "${env.SHARED_WS ?: pwd()}/.packaging-tmp"
                 sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
-                withEnv(["CEPH_VERSION=${env.CEPH_VERSION}", "BUILD_DIR=${buildDir()}"]) {
+                def ubuntuMirror = env.UBUNTU_MIRROR ?: 'http://azure.archive.ubuntu.com/ubuntu'
+                withEnv([
+                    "CEPH_VERSION=${env.CEPH_VERSION}",
+                    "BUILD_DIR=${buildDir()}",
+                    "UBUNTU_MIRROR=${ubuntuMirror}",
+                ]) {
                     sh """
                         ${nixBin()} develop .#packages -c \
                           env TMPDIR='${packTmp}' TEMP='${packTmp}' TMP='${packTmp}' \
                               PERL5LIB= PERLLIB= \
                               PATH=/usr/bin:/usr/sbin:/bin:/sbin:\"\$PATH\" \
+                              UBUNTU_MIRROR=\"${ubuntuMirror}\" \
                               ./nix/build-driver.sh ${step} ${modeArgs}
                     """.trim()
                 }
