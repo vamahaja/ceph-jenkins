@@ -13,6 +13,13 @@ def makeDistAgent() {
     return "ceph-make-dist-agent"
 }
 
+// nix/build-driver.sh writes every packaging output under $BUILD_DIR (relative
+// to the Ceph tree): dist/ (tarball + SRPM), rpms/, debs/<distro>/,
+// debs/hermetic/<distro>/ and tmp/. Pin it so collection and the driver agree.
+def buildDir() {
+    return "build"
+}
+
 // Builder PATH may omit the image Nix profile under remoting; prepend it.
 def withNixPath(Closure body) {
     def basePath = env.PATH ?: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -105,11 +112,15 @@ def buildSelected(String distroParam = null, String archParam = null) {
                         }
                     }
                 } finally {
-                    // Archive sbuild logs under debs/ only; **/*.build walks mock roots.
+                    // Archive sbuild logs under debs/ only, plus mock logs from rpms/
+                    // and rpms/hermetic-calc-<distro>/ (hermetic-lock resultdir) with
+                    // non-recursive globs; a wider glob would walk the mock chroots.
                     try {
+                        def logRoot = "dist/${distro}/ceph/${buildDir()}"
+                        def rpmLogs = "${logRoot}/rpms/*.log,${logRoot}/rpms/hermetic-calc-${distro}/*.log"
                         dir(runRoot) {
                             archiveArtifacts(
-                                artifacts: "dist/${distro}/ceph/debs/**/*.build,dist/${distro}/ceph/debs/**/*.buildlog,dist/${distro}/ceph/debs/**/sbuild.log",
+                                artifacts: "${logRoot}/debs/**/*.build,${logRoot}/debs/**/*.buildlog,${logRoot}/debs/**/sbuild.log,${rpmLogs}",
                                 allowEmptyArchive: true
                             )
                         }
@@ -242,7 +253,7 @@ def runOnHostPackaging(String distro, String modeArgs) {
                 // /tmp); clear PERL5LIB/PATH so host sbuild beats nixpkgs dpkg.
                 def packTmp = "${env.SHARED_WS ?: pwd()}/.packaging-tmp"
                 sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
-                withEnv(["CEPH_VERSION=${env.CEPH_VERSION}"]) {
+                withEnv(["CEPH_VERSION=${env.CEPH_VERSION}", "BUILD_DIR=${buildDir()}"]) {
                     sh """
                         ${nixBin()} develop .#packages -c \
                           env TMPDIR='${packTmp}' TEMP='${packTmp}' TMP='${packTmp}' \
@@ -263,15 +274,16 @@ def syncDir(String src, String dest) {
     sh "mkdir -p '${dest}' && rsync -a '${src}/' '${dest}/'"
 }
 
-// nix/deb-inner.sh writes .deb/.dsc/.changes to debs/ubuntu-<codename>/ and the
-// hermetic lock/repo to debs/hermetic/ubuntu-<codename>/. Layout matches
+// nix/deb-inner.sh writes .deb/.dsc/.changes to
+// $BUILD_DIR/debs/ubuntu-<codename>/ and the hermetic lock/repo to
+// $BUILD_DIR/debs/hermetic/ubuntu-<codename>/. Layout matches
 // pulp.publishDistroArtifacts: <artifacts>/<codename>/<arch>.
 def collectDebArtifacts(String distro) {
     def cfg = config(distro)
     def step = flakeStep(distro)
     def arch = cfg.arch ?: "x86_64"
     def outDir = "${env.ARTIFACTS_DIR}/${cfg.version}"
-    def debsDir = "${env.CEPH_DIR}/debs"
+    def debsDir = "${env.CEPH_DIR}/${buildDir()}/debs"
 
     ceph.withBuilder {
         sh "mkdir -p '${outDir}/${arch}' '${outDir}/hermetic'"
@@ -291,36 +303,38 @@ def collectArtifacts(String distro) {
         return
     }
     def outDir = "${artifactsDir}/${distro}"
-    def rpmbuild = "${cephDir}/rpmbuild"
+    // rpm-inner.sh: SRPM + tarball in dist/, mock --resultdir in rpms/.
+    def distDir = "${cephDir}/${buildDir()}/dist"
+    def rpmsDir = "${cephDir}/${buildDir()}/rpms"
 
     ceph.withBuilder {
         ["x86_64", "noarch", "SRPMS", "hermetic"].each { subdir ->
             sh "mkdir -p '${outDir}/${subdir}'"
         }
 
-        syncDir("${rpmbuild}/RPMS/x86_64", "${outDir}/x86_64")
-        syncDir("${rpmbuild}/RPMS/noarch", "${outDir}/noarch")
-        syncDir("${rpmbuild}/SRPMS", "${outDir}/SRPMS")
-
-        // mock --resultdir often drops RPMs directly under rpmbuild/
-        if (fileExists(rpmbuild)) {
-            dir(rpmbuild) {
+        // mock drops binary RPMs (and a rebuilt SRPM) directly under rpms/. Do not
+        // recurse: rpms/hermetic/<distro>/repo and rpms/mock hold other RPMs and
+        // chroots that must not reach the publish directories.
+        if (fileExists(rpmsDir)) {
+            dir(rpmsDir) {
                 findFiles(glob: "*.rpm").each { f ->
-                    def dest = f.name.endsWith(".src.rpm") \
-                        ? "${outDir}/SRPMS" : "${outDir}/x86_64"
-                    sh "cp -f '${f.name}' '${dest}/'"
+                    def sub = f.name.endsWith(".src.rpm") ? "SRPMS" \
+                        : f.name.endsWith(".noarch.rpm") ? "noarch" : "x86_64"
+                    sh "cp -f '${f.name}' '${outDir}/${sub}/'"
                 }
             }
         }
 
-        if (fileExists(cephDir)) {
-            dir(cephDir) {
+        // make-srpm.sh output, relocated by rpm-inner.sh (the tree root only
+        // keeps symlinks).
+        if (fileExists(distDir)) {
+            dir(distDir) {
                 findFiles(glob: "ceph-*.src.rpm").each { f ->
                     sh "cp -f '${f.name}' '${outDir}/SRPMS/'"
                 }
             }
         }
 
-        syncDir("${rpmbuild}/hermetic/${distro}", "${outDir}/hermetic")
+        syncDir("${rpmsDir}/hermetic/${distro}", "${outDir}/hermetic")
     }
 }
