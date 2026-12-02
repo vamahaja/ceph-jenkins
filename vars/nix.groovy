@@ -105,8 +105,20 @@ def buildSelected(String distroParam = null, String archParam = null) {
                         }
                     }
                 } finally {
+                    // Archive sbuild logs under debs/ only; **/*.build walks mock roots.
+                    try {
+                        dir(runRoot) {
+                            archiveArtifacts(
+                                artifacts: "dist/${distro}/ceph/debs/**/*.build,dist/${distro}/ceph/debs/**/*.buildlog,dist/${distro}/ceph/debs/**/sbuild.log",
+                                allowEmptyArchive: true
+                            )
+                        }
+                    } catch (Exception e) {
+                        echo "Packaging log archive skipped: ${e}"
+                    }
+                    // mock leaves root-owned bootstrap trees; jenkins cannot unlink them.
                     echo "Cleaning up per-build workspace ${runRoot} ..."
-                    sh "rm -rf '${runRoot}'"
+                    sh "sudo rm -rf '${runRoot}'"
                 }
             }
         }
@@ -221,12 +233,23 @@ def runOnHostPackaging(String distro, String modeArgs) {
 
     // Workspace tree has .git; on-host skips nested thin-image podman.
     def packager = isDeb(distro) ? "sbuild" : "mock"
+    def step = flakeStep(distro)
     ceph.withBuilder {
         ceph.withNixState {
             withNixPath {
                 sh "command -v ${packager}"
+                // Sticky workspace TMPDIR (not nix's 0700 /tmp/nix-shell.* or root
+                // /tmp); clear PERL5LIB/PATH so host sbuild beats nixpkgs dpkg.
+                def packTmp = "${env.SHARED_WS ?: pwd()}/.packaging-tmp"
+                sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
                 withEnv(["CEPH_VERSION=${env.CEPH_VERSION}"]) {
-                    sh "${nixBin()} develop .#packages -c ./nix/build-driver.sh ${flakeStep(distro)} ${modeArgs}"
+                    sh """
+                        ${nixBin()} develop .#packages -c \
+                          env TMPDIR='${packTmp}' TEMP='${packTmp}' TMP='${packTmp}' \
+                              PERL5LIB= PERLLIB= \
+                              PATH=/usr/bin:/usr/sbin:/bin:/sbin:\"\$PATH\" \
+                              ./nix/build-driver.sh ${step} ${modeArgs}
+                    """.trim()
                 }
             }
         }

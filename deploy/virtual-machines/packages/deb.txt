@@ -25,4 +25,6 @@ reprepro \
 rsync \
 sbuild \
 schroot \
+uidmap \
+mmdebstrap \
 sudo

@@ -65,11 +65,19 @@ def packageDistro(String distro) {
     }
 }
 
+// Sticky TMPDIR on the shared workspace disk (Virt root /tmp is only ~40Gi).
+def packagingTmp(String sharedWs) {
+    def packTmp = "${sharedWs}/.packaging-tmp"
+    sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
+    return packTmp
+}
+
 def buildRpm(String distro, Map cfg = null) {
     cfg = cfg ?: config(distro)
     def sharedWs = workspace.sharedWorkspace()
     def rpmBuildArea = "${sharedWs}/rpm/${distro}"
     def releaseBuildArea = "${sharedWs}/release/${distro}"
+    def packTmp = packagingTmp(sharedWs)
 
     echo "Running the Ceph RPM build script for ${cfg.display} ..."
     // withEnv is branch-local; env.RPM_BUILDAREA would race across parallel distros.
@@ -78,6 +86,9 @@ def buildRpm(String distro, Map cfg = null) {
         "RELEASE_BUILDAREA=${releaseBuildArea}",
         "DIST=${cfg.name}",
         "DIST_VERSION=${cfg.version}",
+        "TMPDIR=${packTmp}",
+        "TEMP=${packTmp}",
+        "TMP=${packTmp}",
     ]) {
         dir("${sharedWs}/ceph") {
             sh "chmod +x ${env.BUILD_RPM} && ${env.BUILD_RPM}"
@@ -109,6 +120,7 @@ def buildDeb(String distro, Map cfg = null) {
     def sharedWs = workspace.sharedWorkspace()
     def debBuildArea = "${sharedWs}/deb/${cfg.version}"
     def releaseBuildArea = "${sharedWs}/release/${cfg.version}"
+    def packTmp = packagingTmp(sharedWs)
 
     echo "Running the Ceph DEB build script for ${cfg.display} ..."
     withEnv([
@@ -117,6 +129,9 @@ def buildDeb(String distro, Map cfg = null) {
         "DEB_BUILDAREA=${debBuildArea}",
         "RELEASE_BUILDAREA=${releaseBuildArea}",
         "ARCH=${arch}",
+        "TMPDIR=${packTmp}",
+        "TEMP=${packTmp}",
+        "TMP=${packTmp}",
     ]) {
         dir("${sharedWs}/ceph") {
             sh "chmod +x ${env.BUILD_DEB} && ${env.BUILD_DEB}"
