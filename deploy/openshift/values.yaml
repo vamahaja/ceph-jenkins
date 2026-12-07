@@ -97,6 +97,8 @@ virtAgents:
   # (outside the Helm chart tree; reusable by other VM platforms).
   guestSetupContent: ""
   installNixContent: ""
+  installSyftContent: ""
+  installGrypeContent: ""
   packagesRpmContent: ""
   packagesDebContent: ""
   packagesPipContent: ""

@@ -107,7 +107,7 @@ The script:
 
 Optional environment variables: `NAMESPACE` (default `ceph-jenkins`), `RELEASE` (default `ceph-jenkins`), `TAG` (default `latest`), `VIRT_STORAGE_CLASS` (root disks; empty uses the cluster default).
 
-Each build VM imports a distro cloud image and cloud-init installs the same packages and `jenkins` user (uid 1000) as the matching Containerfile, plus `openssh-server`. Shared guest helpers live in [`deploy/scripts/`](../scripts/) (`guest-setup.sh`, `install-nix.sh`). Platform-neutral VM assets mirror the image tree under [`deploy/virtual-machines/agents/`](../virtual-machines/agents/) (`cloud-init.yaml` per distro) plus [`deploy/virtual-machines/packages/`](../virtual-machines/packages/). Disk URLs are `virtAgents.agents[].image` in [`values.yaml`](values.yaml). Jenkins connects with the `ssh-slaves` plugin, so the guests do not install `jenkins-agent`.
+Each build VM imports a distro cloud image and cloud-init installs the same packages and `jenkins` user (uid 1000) as the matching Containerfile, plus `openssh-server`. Shared guest helpers live in [`deploy/scripts/`](../scripts/) (`guest-setup.sh`, `install-nix.sh`, `install-syft.sh`, `install-grype.sh`). Platform-neutral VM assets mirror the image tree under [`deploy/virtual-machines/agents/`](../virtual-machines/agents/) (`cloud-init.yaml` per distro) plus [`deploy/virtual-machines/packages/`](../virtual-machines/packages/). Disk URLs are `virtAgents.agents[].image` in [`values.yaml`](values.yaml). Jenkins connects with the `ssh-slaves` plugin, so the guests do not install `jenkins-agent`.
 
 Permanent node names are `virt-<label>`. `labelString` stays the existing label and `remoteFS` is `/home/jenkins`. Build VMs are 16 vCPUs and 64 GB of RAM (`ALLOCATED_CPUS=16`) with a 300 GB home disk. Cloud-init formats that disk and mounts it at `/home/jenkins`. The seed pod is unchanged and does not use that disk.
 
@@ -137,6 +137,8 @@ The chart fills namespace, Jenkins Service name, ServiceAccount, and agent image
 | `virtAgents.storageClass` | StorageClass for VM root disks (empty = cluster default) |
 | `virtAgents.guestSetupContent` | Guest setup script body (`deploy/scripts/guest-setup.sh`; `deploy-virt.sh` passes it with `--set-file`) |
 | `virtAgents.installNixContent` | Nix install script body (`deploy/scripts/install-nix.sh`; same `--set-file` pattern) |
+| `virtAgents.installSyftContent` | Syft install script body (`deploy/scripts/install-syft.sh`; same `--set-file` pattern) |
+| `virtAgents.installGrypeContent` | Grype install script body (`deploy/scripts/install-grype.sh`; same `--set-file` pattern) |
 | `virtAgents.packagesRpmContent` / `packagesDebContent` / `packagesPipContent` | Shared package lists from `deploy/virtual-machines/packages/` |
 | `virtAgents.cloudInitContent.<key>` | Per-distro user-data from `deploy/virtual-machines/agents/<path>/cloud-init.yaml` (`/` → `-` in the key) |
 | `virtAgents.agents[].image` | HTTP cloud-image URL imported by CDI |

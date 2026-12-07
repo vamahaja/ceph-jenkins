@@ -38,9 +38,11 @@ flowchart TD
         u1[Checkout Ceph + unstash tarball]
         m1{BUILD_MODE}
         k1[mock on-host packaging]
+        s1[Syft SBOM]
+        g1[Grype scan]
         a1[Archive artifacts]
         p1{PUBLISH_ARTIFACTS?}
-        u1 --> m1 --> k1 --> a1 --> p1
+        u1 --> m1 --> k1 --> s1 --> g1 --> a1 --> p1
         p1 -->|yes| pulp1[Publish to Pulp]
         p1 -->|no| clean1[Clean workspace]
         pulp1 --> clean1
@@ -51,9 +53,11 @@ flowchart TD
         u2[Checkout Ceph + unstash tarball]
         m2{BUILD_MODE}
         k2[mock on-host packaging]
+        s2[Syft SBOM]
+        g2[Grype scan]
         a2[Archive artifacts]
         p2{PUBLISH_ARTIFACTS?}
-        u2 --> m2 --> k2 --> a2 --> p2
+        u2 --> m2 --> k2 --> s2 --> g2 --> a2 --> p2
         p2 -->|yes| pulp2[Publish to Pulp]
         p2 -->|no| clean2[Clean workspace]
         pulp2 --> clean2
@@ -64,9 +68,11 @@ flowchart TD
         u3[Checkout Ceph + unstash tarball]
         m3{BUILD_MODE}
         k3[sbuild on-host packaging]
+        s3[Syft SBOM]
+        g3[Grype scan]
         a3[Archive artifacts]
         p3{PUBLISH_ARTIFACTS?}
-        u3 --> m3 --> k3 --> a3 --> p3
+        u3 --> m3 --> k3 --> s3 --> g3 --> a3 --> p3
         p3 -->|yes| pulp3[Publish to Pulp]
         p3 -->|no| clean3[Clean workspace]
         pulp3 --> clean3
@@ -77,9 +83,11 @@ flowchart TD
         u4[Checkout Ceph + unstash tarball]
         m4{BUILD_MODE}
         k4[sbuild on-host packaging]
+        s4[Syft SBOM]
+        g4[Grype scan]
         a4[Archive artifacts]
         p4{PUBLISH_ARTIFACTS?}
-        u4 --> m4 --> k4 --> a4 --> p4
+        u4 --> m4 --> k4 --> s4 --> g4 --> a4 --> p4
         p4 -->|yes| pulp4[Publish to Pulp]
         p4 -->|no| clean4[Clean workspace]
         pulp4 --> clean4
@@ -100,7 +108,16 @@ flowchart TD
 | Checkout Repositories | `ceph-make-dist-agent` | Per-build pod workspace; checkout this repo |
 | Checkout Ceph Repository | `ceph-make-dist-agent` | Clone `CEPH_REPO` @ `CEPH_BRANCH` (must contain `flake.nix`) |
 | Make Dist | `ceph-make-dist-agent` | `nix.makeDist` → `ceph-<version>.tar.bz2`, stash for distro agents |
-| Build Artifacts | per-distro labels | Unstash tarball; run `build-driver.sh` via Nix; archive; optional Pulp |
+| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Package → SBOM → Vuln Scan → Archive |
+
+Nested under each distro cell (`nix.buildSelected`):
+
+| Nested stage | What it does |
+|--------------|--------------|
+| `<distro> — Package` | Checkout Ceph, unstash tarball, `build-driver.sh` via Nix |
+| `<distro> — SBOM` | Syft product SBOM (`sbom.generateSbom`) |
+| `<distro> — Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only) |
+| `<distro> — Archive` | `archiveArtifacts`; optional Pulp publish |
 
 Distro agents (from `vars/distros.groovy`):
 
@@ -137,9 +154,45 @@ Uses `@Library('ceph-jenkins') _`:
 
 - `workspace` — `usePodWorkspace()` / `podWorkspace()` (agent-local, not RWX shared volume)
 - `nix` — make-dist, stash/unstash, on-host packaging, artifact collection
+- `sbom` — Syft product SBOM and Grype vulnerability scan
 - `ceph` — checkout, builder/Nix state helpers
 - `pulp` — optional package publish
 - `distros` — distro identity and agent labels
+
+## Artifacts layout
+
+Per distro cell, collected under `dist/<distro>/artifacts/`:
+
+| Path | Contents |
+|------|----------|
+| RPM: `<distro>/{x86_64,noarch,SRPMS}/`; DEB: `<codename>/x86_64/` | Built packages |
+| `.../hermetic/` | Hermetic BuildRequires lock/repo (`hermetic-lock` / `hermetic`) |
+| `.../sbom/ceph-<version>-<distro>.cdx.json` | Product SBOM (CycloneDX JSON via Syft) |
+| `.../sbom/ceph-<version>-<distro>.grype.json` | Grype findings (JSON, report-only) |
+| `.../sbom/ceph-<version>-<distro>.grype.txt` | Grype findings (table) |
+
+The hermetic tree records **build-time** locked dependencies. The SBOM catalogs
+**shipped** package contents. They are complementary; Syft does not replace the
+lock. SBOM generation runs after packaging when binary `*.rpm` / `*.deb` are
+present (`normal` / `hermetic`); `*.src.rpm` alone does not count, so
+`source-only` / `hermetic-lock` skip. Grype then scans that SBOM when the
+`.cdx.json` exists.
+Findings are archived for review and do **not** fail the cell. Pulp still
+publishes packages only.
+
+Grype needs an explicit `--distro` for advisory matching (Syft RPM SBOMs omit
+OS identity):
+
+| Distro | Grype `--distro` |
+|--------|------------------|
+| `centos9` | `rhel:9` |
+| `rocky10` | `rhel:10` |
+| `jammy` | `ubuntu:22.04` |
+| `noble` | `ubuntu:24.04` |
+
+Distro agents need Syft and Grype baked in (`deploy/scripts/install-syft.sh`,
+`deploy/scripts/install-grype.sh` via Containerfiles / Virt cloud-init). Rebuild
+agent images (or refresh Virt guests) after pulling this change.
 
 ## Notes
 
