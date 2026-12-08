@@ -59,6 +59,18 @@ RUN chmod +x /tmp/install-nix.sh && \
     rm -f /tmp/install-nix.sh
 ENV PATH="/nix/var/nix/profiles/default/bin:${PATH}"
 
+# Syft for product SBOM generation in release Build Artifacts
+COPY scripts/install-syft.sh /tmp/install-syft.sh
+RUN chmod +x /tmp/install-syft.sh && \
+    /tmp/install-syft.sh && \
+    rm -f /tmp/install-syft.sh
+
+# Grype for vulnerability scanning of release SBOMs
+COPY scripts/install-grype.sh /tmp/install-grype.sh
+RUN chmod +x /tmp/install-grype.sh && \
+    /tmp/install-grype.sh && \
+    rm -f /tmp/install-grype.sh
+
 # Set up the working directory and ownership.
 # OpenShift random UID needs /home/jenkins traversable for the shared-workspace PVC.
 WORKDIR /home/${USER_NAME}

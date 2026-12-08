@@ -90,25 +90,37 @@ def buildSelected(String distroParam = null, String archParam = null) {
                         "CEPH_DIR=${cephDir}",
                         "ARTIFACTS_DIR=${artifactsDir}",
                     ]) {
-                        ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
-                        dir(cephDir) {
-                            unstash(distStashName())
-                            // deb-inner.sh repacks this tarball into the .orig.tar.gz.
-                            if (!isDeb(distro)) {
-                                // make-dist renders ceph.spec into the tarball only.
-                                // make-srpm.sh skips make-dist when that tarball exists.
-                                extractSpec(env.CEPH_VERSION)
+                        stage("Prepare") {
+                            ceph.checkoutRepo(cephDir, null, params.CEPH_BRANCH, false)
+                            dir(cephDir) {
+                                unstash(distStashName())
+                                // deb-inner.sh repacks this tarball into the .orig.tar.gz.
+                                if (!isDeb(distro)) {
+                                    // make-dist renders ceph.spec into the tarball only.
+                                    // make-srpm.sh skips make-dist when that tarball exists.
+                                    extractSpec(env.CEPH_VERSION)
+                                }
                             }
                         }
-                        packageDistro(distro)
-                        dir(runRoot) {
-                            archiveArtifacts(
-                                artifacts: "dist/${distro}/artifacts/**",
-                                allowEmptyArchive: true
-                            )
+                        stage("Package") {
+                            packageDistro(distro)
                         }
-                        if (params.PUBLISH_ARTIFACTS) {
-                            pulp.publishDistroArtifacts(distro)
+                        stage("SBOM") {
+                            sbom.generateSbom(distro)
+                        }
+                        stage("Vuln Scan") {
+                            sbom.scanSbomVulns(distro)
+                        }
+                        stage("Archive") {
+                            dir(runRoot) {
+                                archiveArtifacts(
+                                    artifacts: "dist/${distro}/artifacts/**",
+                                    allowEmptyArchive: true
+                                )
+                            }
+                            if (params.PUBLISH_ARTIFACTS) {
+                                pulp.publishDistroArtifacts(distro)
+                            }
                         }
                     }
                 } finally {

@@ -18,7 +18,7 @@ Ceph Jenkins: configuration-as-code and deployment tooling for a containerized J
 | `deploy/scripts/` | Guest setup and Nix install helpers. |
 | `jobs/*.groovy` | Job DSL definitions (job names, parameters, SCM pointing at a Jenkinsfile). Picked up by `jobs/seed.groovy` via `jobs/*.groovy`. |
 | `jobs/pipelines/<job>/Jenkinsfile` | Declarative pipelines (and helper shell scripts) for each job. |
-| `vars/*.groovy` | Jenkins shared library global vars: `workspace`, `ceph`, `artifacts`, `containers`, `distros`, `nix`, `pulp`. |
+| `vars/*.groovy` | Jenkins shared library global vars: `workspace`, `ceph`, `artifacts`, `containers`, `distros`, `nix`, `sbom`, `pulp`. |
 | `resources/` | Shared library resources (e.g. `containers/ceph.repo.template`). |
 | `properties.yaml` | Template for environment config and secrets. Copy it to `$HOME/jenkins_config/properties.yaml` and edit the copy. |
 

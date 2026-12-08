@@ -20,7 +20,7 @@ echo "Building Seed Agent..."
 podman build \
     -t ceph-jenkins-seed-agent ./deploy/images/agents/seed
 
-# Shared context is deploy/ so Containerfiles can COPY scripts/install-nix.sh.
+# Shared context is deploy/ so Containerfiles can COPY scripts/install-*.sh.
 DEPLOY_CTX="./deploy"
 
 echo "Building Make Dist Agent (with dynamic permissions)..."
@@ -51,13 +51,17 @@ echo "Building Ubuntu Noble Build Agent (with dynamic permissions)..."
 podman build \
     --build-arg USER_ID=$HOST_UID \
     --build-arg GROUP_ID=$SOCKET_GID \
-    -t ceph-jenkins-ubuntu-noble-agent ./deploy/images/agents/ubuntu/noble
+    -f "${DEPLOY_CTX}/images/agents/ubuntu/noble/Containerfile" \
+    -t ceph-jenkins-ubuntu-noble-agent \
+    "${DEPLOY_CTX}"
 
 echo "Building Ubuntu Jammy Build Agent (with dynamic permissions)..."
 podman build \
     --build-arg USER_ID=$HOST_UID \
     --build-arg GROUP_ID=$SOCKET_GID \
-    -t ceph-jenkins-ubuntu-jammy-agent ./deploy/images/agents/ubuntu/jammy
+    -f "${DEPLOY_CTX}/images/agents/ubuntu/jammy/Containerfile" \
+    -t ceph-jenkins-ubuntu-jammy-agent \
+    "${DEPLOY_CTX}"
 
 echo "Building Buildah Build Agent (with dynamic permissions)..."
 podman build \

@@ -19,4 +19,16 @@ runcmd:
     chmod +x /tmp/install-nix.sh
     NIX_CHOWN_USER=jenkins /tmp/install-nix.sh
     rm -f /tmp/install-nix.sh
+    cat > /tmp/install-syft.sh << 'SYFTSCRIPT'
+    __INSTALL_SYFT__
+    SYFTSCRIPT
+    chmod +x /tmp/install-syft.sh
+    /tmp/install-syft.sh
+    rm -f /tmp/install-syft.sh
+    cat > /tmp/install-grype.sh << 'GRYPESCRIPT'
+    __INSTALL_GRYPE__
+    GRYPESCRIPT
+    chmod +x /tmp/install-grype.sh
+    /tmp/install-grype.sh
+    rm -f /tmp/install-grype.sh
     EOS

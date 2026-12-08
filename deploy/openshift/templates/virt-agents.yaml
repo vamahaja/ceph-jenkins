@@ -44,12 +44,28 @@
 {{- range splitList "\n" $nixScript }}
 {{- $nixIndented = printf "%s    %s\n" $nixIndented . }}
 {{- end }}
+{{- $syftScript := $root.Values.virtAgents.installSyftContent | trimSuffix "\n" }}
+{{- if not $syftScript }}
+{{- fail "virtAgents.installSyftContent is required when agentMode is virt. deploy/openshift/deploy-virt.sh passes deploy/scripts/install-syft.sh with --set-file." }}
+{{- end }}
+{{- $syftIndented := "" }}
+{{- range splitList "\n" $syftScript }}
+{{- $syftIndented = printf "%s    %s\n" $syftIndented . }}
+{{- end }}
+{{- $grypeScript := $root.Values.virtAgents.installGrypeContent | trimSuffix "\n" }}
+{{- if not $grypeScript }}
+{{- fail "virtAgents.installGrypeContent is required when agentMode is virt. deploy/openshift/deploy-virt.sh passes deploy/scripts/install-grype.sh with --set-file." }}
+{{- end }}
+{{- $grypeIndented := "" }}
+{{- range splitList "\n" $grypeScript }}
+{{- $grypeIndented = printf "%s    %s\n" $grypeIndented . }}
+{{- end }}
 {{- range .Values.virtAgents.agents }}
 {{- $userData := index $root.Values.virtAgents.cloudInitContent .cloudInit | default "" | trimSuffix "\n" }}
 {{- if not $userData }}
 {{- fail (printf "missing virtAgents.cloudInitContent.%s (deploy/virtual-machines/agents/<path>/cloud-init.yaml); deploy-virt.sh passes it with --set-file." .cloudInit) }}
 {{- end }}
-{{- $userData = $userData | replace "    __GUEST_SETUP__\n" $indented | replace "    __INSTALL_NIX__\n" $nixIndented | replace "      __COMMON_RPM_PACKAGES__\n" $rpmIndented | replace "      __DEB_PACKAGES__\n" $debIndented | replace "__PIP_PACKAGES__" $pipJoined | replace "__SSH_PUBLIC_KEY__" $key }}
+{{- $userData = $userData | replace "    __GUEST_SETUP__\n" $indented | replace "    __INSTALL_NIX__\n" $nixIndented | replace "    __INSTALL_SYFT__\n" $syftIndented | replace "    __INSTALL_GRYPE__\n" $grypeIndented | replace "      __COMMON_RPM_PACKAGES__\n" $rpmIndented | replace "      __DEB_PACKAGES__\n" $debIndented | replace "__PIP_PACKAGES__" $pipJoined | replace "__SSH_PUBLIC_KEY__" $key }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
