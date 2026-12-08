@@ -105,11 +105,17 @@ def buildSelected(String distroParam = null, String archParam = null) {
                         stage("Package") {
                             packageDistro(distro)
                         }
+                        // Soft-fail: missing syft/grype, DB/network issues, or empty
+                        // reports must not block Archive / Pulp (packaging already done).
                         stage("SBOM") {
-                            sbom.generateSbom(distro)
+                            catchError(buildResult: "SUCCESS", stageResult: "UNSTABLE") {
+                                sbom.generateSbom(distro)
+                            }
                         }
                         stage("Vuln Scan") {
-                            sbom.scanSbomVulns(distro)
+                            catchError(buildResult: "SUCCESS", stageResult: "UNSTABLE") {
+                                sbom.scanSbomVulns(distro)
+                            }
                         }
                         stage("Archive") {
                             dir(runRoot) {

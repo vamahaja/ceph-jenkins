@@ -108,16 +108,19 @@ flowchart TD
 | Checkout Repositories | `ceph-make-dist-agent` | Per-build pod workspace; checkout this repo |
 | Checkout Ceph Repository | `ceph-make-dist-agent` | Clone `CEPH_REPO` @ `CEPH_BRANCH` (must contain `flake.nix`) |
 | Make Dist | `ceph-make-dist-agent` | `nix.makeDist` → `ceph-<version>.tar.bz2`, stash for distro agents |
-| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Package → SBOM → Vuln Scan → Archive |
+| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Prepare → Package → SBOM → Vuln Scan → Archive |
 
-Nested under each distro cell (`nix.buildSelected`):
+Nested under each parallel distro branch (`nix.buildSelected`; branch name is
+`distros.config(distro).display`, e.g. `CentOS 9.Stream`). Stage names below
+match `stage("…")` in `vars/nix.groovy`; the UI nests them under the branch.
 
 | Nested stage | What it does |
 |--------------|--------------|
-| `<distro> — Package` | Checkout Ceph, unstash tarball, `build-driver.sh` via Nix |
-| `<distro> — SBOM` | Syft product SBOM (`sbom.generateSbom`) |
-| `<distro> — Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only) |
-| `<distro> — Archive` | `archiveArtifacts`; optional Pulp publish |
+| `Prepare` | Checkout Ceph, unstash tarball, extract `ceph.spec` (RPM) |
+| `Package` | `build-driver.sh` via Nix (`nix.packageDistro`) |
+| `SBOM` | Syft product SBOM (`sbom.generateSbom`); soft-fail (`catchError` → stage UNSTABLE) |
+| `Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only); soft-fail |
+| `Archive` | `archiveArtifacts`; optional Pulp publish (always runs after Package) |
 
 Distro agents (from `vars/distros.groovy`):
 
@@ -177,8 +180,11 @@ lock. SBOM generation runs after packaging when binary `*.rpm` / `*.deb` are
 present (`normal` / `hermetic`); `*.src.rpm` alone does not count, so
 `source-only` / `hermetic-lock` skip. Grype then scans that SBOM when the
 `.cdx.json` exists.
-Findings are archived for review and do **not** fail the cell. Pulp still
-publishes packages only.
+Findings are archived for review and do **not** fail the cell. SBOM and Vuln
+Scan are wrapped in `catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE')`
+so missing tools, Grype DB/network failures, or empty reports mark the stage
+UNSTABLE but still allow Archive and Pulp publish. Pulp still publishes
+packages only.
 
 Grype needs an explicit `--distro` for advisory matching (Syft RPM SBOMs omit
 OS identity):
@@ -190,9 +196,11 @@ OS identity):
 | `jammy` | `ubuntu:22.04` |
 | `noble` | `ubuntu:24.04` |
 
-Distro agents need Syft and Grype baked in (`deploy/scripts/install-syft.sh`,
-`deploy/scripts/install-grype.sh` via Containerfiles / Virt cloud-init). Rebuild
-agent images (or refresh Virt guests) after pulling this change.
+Distro agents should have Syft and Grype baked in
+(`deploy/scripts/install-syft.sh`, `deploy/scripts/install-grype.sh` via
+Containerfiles / Virt cloud-init). Rebuild agent images (or refresh Virt
+guests) so SBOM/Grype stages succeed; without that rebuild the stages go
+UNSTABLE but packaging archive/publish still completes.
 
 ## Notes
 
