@@ -84,8 +84,10 @@ def grypeDistro(String distro) {
 }
 
 // Scan the product SBOM with Grype (report-only). Writes JSON + table next to
-// the CycloneDX file so archiveArtifacts picks them up. Does not fail on
-// findings; fails only if the SBOM exists but grype is missing.
+// the CycloneDX file so archiveArtifacts picks them up. Does not fail the
+// build on findings. Tooling/runtime failures still call error() so the
+// Vuln Scan stage can surface UNSTABLE; callers wrap this in catchError so
+// Archive / Pulp still run.
 def scanSbomVulns(String distro) {
     def artifactsDir = env.ARTIFACTS_DIR
     if (!artifactsDir) {
