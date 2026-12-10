@@ -10,6 +10,40 @@ jenkins:
         env:
           - key: "PULP_SERVER_URL"
             value: "<pulp_server_url>"
+          # Sigstore signing (ceph-release-build-ci, SIGN_ARTIFACTS). Both
+          # identity values are required. Remove the entries you do not use:
+          # an unfilled placeholder is read as a real value.
+          - key: "SIGSTORE_CERT_IDENTITY"
+            value: "<sigstore_cert_identity>"
+          - key: "SIGSTORE_CERT_OIDC_ISSUER"
+            value: "<sigstore_oidc_issuer_url>"
+          # OIDC token file on the build agent. Not needed when a projected
+          # service account token exists at the default paths.
+          - key: "SIGSTORE_OIDC_TOKEN_FILE"
+            value: "<path_to_oidc_token_file>"
+          # Trust bootstrap, option A: files staged on the build agent.
+          - key: "SIGSTORE_SIGNING_CONFIG"
+            value: "<path_to_signing_config_on_agent>"
+          - key: "SIGSTORE_TRUSTED_ROOT"
+            value: "<path_to_trusted_root_on_agent>"
+          # CA bundle cosign trusts for private Sigstore routes (optional).
+          # - key: "SIGSTORE_CA_FILE"
+          #   value: "<path_to_ca_bundle_on_agent>"
+          # Skip the SCT check when Fulcio runs without a CT log (optional).
+          # - key: "SIGSTORE_IGNORE_SCT"
+          #   value: "true"
+          # Trust bootstrap, option B: TUF mirror serving TUF metadata.
+          # - key: "SIGSTORE_TUF_MIRROR"
+          #   value: "<tuf_mirror_url>"
+          # - key: "SIGSTORE_TUF_ROOT_JSON"
+          #   value: "<path_to_tuf_root_json_on_agent>"
+          # Trust bootstrap, option C: direct endpoints.
+          # - key: "SIGSTORE_FULCIO_URL"
+          #   value: "<fulcio_url>"
+          # - key: "SIGSTORE_REKOR_URL"
+          #   value: "<rekor_url>"
+          # - key: "SIGSTORE_TSA_URL"
+          #   value: "<tsa_url>"
 
 credentials:
   system:

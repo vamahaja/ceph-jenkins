@@ -60,12 +60,20 @@
 {{- range splitList "\n" $grypeScript }}
 {{- $grypeIndented = printf "%s    %s\n" $grypeIndented . }}
 {{- end }}
+{{- $cosignScript := $root.Values.virtAgents.installCosignContent | trimSuffix "\n" }}
+{{- if not $cosignScript }}
+{{- fail "virtAgents.installCosignContent is required when agentMode is virt. deploy/openshift/deploy-virt.sh passes deploy/scripts/install-cosign.sh with --set-file." }}
+{{- end }}
+{{- $cosignIndented := "" }}
+{{- range splitList "\n" $cosignScript }}
+{{- $cosignIndented = printf "%s    %s\n" $cosignIndented . }}
+{{- end }}
 {{- range .Values.virtAgents.agents }}
 {{- $userData := index $root.Values.virtAgents.cloudInitContent .cloudInit | default "" | trimSuffix "\n" }}
 {{- if not $userData }}
 {{- fail (printf "missing virtAgents.cloudInitContent.%s (deploy/virtual-machines/agents/<path>/cloud-init.yaml); deploy-virt.sh passes it with --set-file." .cloudInit) }}
 {{- end }}
-{{- $userData = $userData | replace "    __GUEST_SETUP__\n" $indented | replace "    __INSTALL_NIX__\n" $nixIndented | replace "    __INSTALL_SYFT__\n" $syftIndented | replace "    __INSTALL_GRYPE__\n" $grypeIndented | replace "      __COMMON_RPM_PACKAGES__\n" $rpmIndented | replace "      __DEB_PACKAGES__\n" $debIndented | replace "__PIP_PACKAGES__" $pipJoined | replace "__SSH_PUBLIC_KEY__" $key }}
+{{- $userData = $userData | replace "    __GUEST_SETUP__\n" $indented | replace "    __INSTALL_NIX__\n" $nixIndented | replace "    __INSTALL_SYFT__\n" $syftIndented | replace "    __INSTALL_GRYPE__\n" $grypeIndented | replace "    __INSTALL_COSIGN__\n" $cosignIndented | replace "      __COMMON_RPM_PACKAGES__\n" $rpmIndented | replace "      __DEB_PACKAGES__\n" $debIndented | replace "__PIP_PACKAGES__" $pipJoined | replace "__SSH_PUBLIC_KEY__" $key }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -19,6 +19,7 @@ GUEST_SETUP="${REPO_ROOT}/deploy/scripts/guest-setup.sh"
 INSTALL_NIX="${REPO_ROOT}/deploy/scripts/install-nix.sh"
 INSTALL_SYFT="${REPO_ROOT}/deploy/scripts/install-syft.sh"
 INSTALL_GRYPE="${REPO_ROOT}/deploy/scripts/install-grype.sh"
+INSTALL_COSIGN="${REPO_ROOT}/deploy/scripts/install-cosign.sh"
 VM_DIR="${REPO_ROOT}/deploy/virtual-machines"
 VM_AGENTS_DIR="${VM_DIR}/agents"
 PACKAGES_RPM="${VM_DIR}/packages/rpm.txt"
@@ -33,7 +34,7 @@ VIRT_AGENTS=(
 )
 
 # --- Check required files ---
-for required in "$CASC_BASE" "$CASC_CLOUDS" "$SEED_GROOVY" "$JENKINS_PROPERTIES" "$GUEST_SETUP" "$INSTALL_NIX" "$INSTALL_SYFT" "$INSTALL_GRYPE" "$PACKAGES_RPM" "$PACKAGES_DEB" "$PACKAGES_PIP"; do
+for required in "$CASC_BASE" "$CASC_CLOUDS" "$SEED_GROOVY" "$JENKINS_PROPERTIES" "$GUEST_SETUP" "$INSTALL_NIX" "$INSTALL_SYFT" "$INSTALL_GRYPE" "$INSTALL_COSIGN" "$PACKAGES_RPM" "$PACKAGES_DEB" "$PACKAGES_PIP"; do
     if [ ! -f "$required" ]; then
         echo "Required file does not exist: $required"
         exit 1
@@ -149,6 +150,7 @@ helm_args+=(
     --set-file "virtAgents.installNixContent=${INSTALL_NIX}"
     --set-file "virtAgents.installSyftContent=${INSTALL_SYFT}"
     --set-file "virtAgents.installGrypeContent=${INSTALL_GRYPE}"
+    --set-file "virtAgents.installCosignContent=${INSTALL_COSIGN}"
     --set-file "virtAgents.packagesRpmContent=${PACKAGES_RPM}"
     --set-file "virtAgents.packagesDebContent=${PACKAGES_DEB}"
     --set-file "virtAgents.packagesPipContent=${PACKAGES_PIP}"

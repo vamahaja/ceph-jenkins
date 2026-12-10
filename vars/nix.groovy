@@ -117,6 +117,18 @@ def buildSelected(String distroParam = null, String archParam = null) {
                                 sbom.scanSbomVulns(distro)
                             }
                         }
+                        // Runs before Archive so the .sigstore.json bundles are archived
+                        // (and sit next to the packages). A failure fails the build but
+                        // still lets Archive run.
+                        stage("Sign") {
+                            if (params.SIGN_ARTIFACTS) {
+                                catchError(buildResult: "FAILURE", stageResult: "FAILURE") {
+                                    sigstore.signPackages(distro)
+                                }
+                            } else {
+                                echo "Sigstore signing skipped (SIGN_ARTIFACTS=false)"
+                            }
+                        }
                         stage("Archive") {
                             dir(runRoot) {
                                 archiveArtifacts(

@@ -40,6 +40,11 @@ pipelineJob("ceph-release-build-ci") {
                 ["normal", "source-only", "hermetic-lock", "hermetic"],
                 "Packaging mode (hermetic runs hermetic-lock then hermetic package rebuild in one cell)"
             )
+            booleanParam(
+                "SIGN_ARTIFACTS",
+                false,
+                "Sign packages and reports with the private Sigstore instance (cosign, detached .sigstore.json bundles)"
+            )
             booleanParam("PUBLISH_ARTIFACTS", false, "Publish built packages to Pulp")
         }
     }

@@ -4,7 +4,8 @@ Jenkins job: `ceph-release-build-ci` (display name **Ceph: Release Build**).
 
 Release-style packaging via Ceph's `flake.nix`: shared `make-dist`, then on-host
 RPM (`mock`) and Ubuntu DEB (`sbuild`) packaging, including hermetic modes.
-Optional publish of built packages to Pulp.
+Optional keyless signing via private Sigstore instance and optional publish of
+built packages to Pulp.
 
 Requires a Ceph tree that includes the packaging flake (for example a fork
 branch with `flake.nix`).
@@ -40,9 +41,14 @@ flowchart TD
         k1[mock on-host packaging]
         s1[Syft SBOM]
         g1[Grype scan]
+        z1{SIGN_ARTIFACTS?}
+        sg1[Sigstore sign]
         a1[Archive artifacts]
         p1{PUBLISH_ARTIFACTS?}
-        u1 --> m1 --> k1 --> s1 --> g1 --> a1 --> p1
+        u1 --> m1 --> k1 --> s1 --> g1 --> z1
+        z1 -->|yes| sg1 --> a1
+        z1 -->|no| a1
+        a1 --> p1
         p1 -->|yes| pulp1[Publish to Pulp]
         p1 -->|no| clean1[Clean workspace]
         pulp1 --> clean1
@@ -55,9 +61,14 @@ flowchart TD
         k2[mock on-host packaging]
         s2[Syft SBOM]
         g2[Grype scan]
+        z2{SIGN_ARTIFACTS?}
+        sg2[Sigstore sign]
         a2[Archive artifacts]
         p2{PUBLISH_ARTIFACTS?}
-        u2 --> m2 --> k2 --> s2 --> g2 --> a2 --> p2
+        u2 --> m2 --> k2 --> s2 --> g2 --> z2
+        z2 -->|yes| sg2 --> a2
+        z2 -->|no| a2
+        a2 --> p2
         p2 -->|yes| pulp2[Publish to Pulp]
         p2 -->|no| clean2[Clean workspace]
         pulp2 --> clean2
@@ -70,9 +81,14 @@ flowchart TD
         k3[sbuild on-host packaging]
         s3[Syft SBOM]
         g3[Grype scan]
+        z3{SIGN_ARTIFACTS?}
+        sg3[Sigstore sign]
         a3[Archive artifacts]
         p3{PUBLISH_ARTIFACTS?}
-        u3 --> m3 --> k3 --> s3 --> g3 --> a3 --> p3
+        u3 --> m3 --> k3 --> s3 --> g3 --> z3
+        z3 -->|yes| sg3 --> a3
+        z3 -->|no| a3
+        a3 --> p3
         p3 -->|yes| pulp3[Publish to Pulp]
         p3 -->|no| clean3[Clean workspace]
         pulp3 --> clean3
@@ -85,9 +101,14 @@ flowchart TD
         k4[sbuild on-host packaging]
         s4[Syft SBOM]
         g4[Grype scan]
+        z4{SIGN_ARTIFACTS?}
+        sg4[Sigstore sign]
         a4[Archive artifacts]
         p4{PUBLISH_ARTIFACTS?}
-        u4 --> m4 --> k4 --> s4 --> g4 --> a4 --> p4
+        u4 --> m4 --> k4 --> s4 --> g4 --> z4
+        z4 -->|yes| sg4 --> a4
+        z4 -->|no| a4
+        a4 --> p4
         p4 -->|yes| pulp4[Publish to Pulp]
         p4 -->|no| clean4[Clean workspace]
         pulp4 --> clean4
@@ -108,7 +129,7 @@ flowchart TD
 | Checkout Repositories | `ceph-make-dist-agent` | Per-build pod workspace; checkout this repo |
 | Checkout Ceph Repository | `ceph-make-dist-agent` | Clone `CEPH_REPO` @ `CEPH_BRANCH` (must contain `flake.nix`) |
 | Make Dist | `ceph-make-dist-agent` | `nix.makeDist` → `ceph-<version>.tar.bz2`, stash for distro agents |
-| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Prepare → Package → SBOM → Vuln Scan → Archive |
+| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Prepare → Package → SBOM → Vuln Scan → Sign → Archive |
 
 Nested under each parallel distro branch (`nix.buildSelected`; branch name is
 `distros.config(distro).display`, e.g. `CentOS 9.Stream`). Stage names below
@@ -120,6 +141,7 @@ match `stage("…")` in `vars/nix.groovy`; the UI nests them under the branch.
 | `Package` | `build-driver.sh` via Nix (`nix.packageDistro`) |
 | `SBOM` | Syft product SBOM (`sbom.generateSbom`); soft-fail (`catchError` → stage UNSTABLE) |
 | `Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only); soft-fail |
+| `Sign` | Optional (`SIGN_ARTIFACTS`): keyless Sigstore cosign signing on the build agent (`sigstore.signPackages`); fails the build on error, Archive still runs |
 | `Archive` | `archiveArtifacts`; optional Pulp publish (always runs after Package) |
 
 Distro agents (from `vars/distros.groovy`):
@@ -140,6 +162,7 @@ Distro agents (from `vars/distros.groovy`):
 | `DISTRO` | `centos9 rocky10 noble jammy` | Space-separated flake distro apps |
 | `ARCH` | `x86_64` | Architecture filter |
 | `BUILD_MODE` | `normal` | Packaging mode (see below) |
+| `SIGN_ARTIFACTS` | `false` | Sign packages and reports with the private Sigstore instance |
 | `PUBLISH_ARTIFACTS` | `false` | Publish packages to Pulp |
 
 ### Build modes
@@ -159,6 +182,7 @@ Uses `@Library('ceph-jenkins') _`:
 - `nix` — make-dist, stash/unstash, on-host packaging, artifact collection
 - `sbom` — Syft product SBOM and Grype vulnerability scan
 - `ceph` — checkout, builder/Nix state helpers
+- `sigstore` — keyless artifact signing and verification via Cosign
 - `pulp` — optional package publish
 - `distros` — distro identity and agent labels
 
@@ -173,6 +197,10 @@ Per distro cell, collected under `dist/<distro>/artifacts/`:
 | `.../sbom/ceph-<version>-<distro>.cdx.json` | Product SBOM (CycloneDX JSON via Syft) |
 | `.../sbom/ceph-<version>-<distro>.grype.json` | Grype findings (JSON, report-only) |
 | `.../sbom/ceph-<version>-<distro>.grype.txt` | Grype findings (table) |
+| `.../<file>.sigstore.json` | Detached Sigstore bundle for each signed package/report |
+| `.../sigstore-trust/trusted_root.json` | TUF trusted root for bundle verification |
+| `.../SHA256SUMS` | SHA256 checksum manifest of all packages & reports |
+| `.../SHA256SUMS.sigstore.json` | Detached signature for the whole tree manifest |
 
 The hermetic tree records **build-time** locked dependencies. The SBOM catalogs
 **shipped** package contents. They are complementary; Syft does not replace the
@@ -201,6 +229,43 @@ Distro agents should have Syft and Grype baked in
 Containerfiles / Virt cloud-init). Rebuild agent images (or refresh Virt
 guests) so SBOM/Grype stages succeed; without that rebuild the stages go
 UNSTABLE but packaging archive/publish still completes.
+
+## Sigstore signing
+
+With `SIGN_ARTIFACTS` enabled, each distro cell signs its packages keyless
+(Fulcio certificate, Rekor v2 log entry, TSA timestamp) with `cosign` directly
+on the build agent. Detached Sigstore bundles (`<file>.sigstore.json`) are
+generated next to each file. Packages are never modified.
+
+| Signed individually | Covered by `SHA256SUMS` only |
+|---------------------|------------------------------|
+| Built RPMs/SRPMs or DEBs, `sbom/*` reports, `SHA256SUMS` itself | `hermetic/` (upstream dependency packages) |
+
+Each signed file gets a sibling `<file>.sigstore.json`. Verify with:
+```bash
+cosign verify-blob --bundle <file>.sigstore.json --new-bundle-format \
+  --use-signed-timestamps --trusted-root trusted_root.json \
+  --certificate-identity <id> --certificate-oidc-issuer <issuer> <file>
+```
+Note: `rpm -K` and `dnf` do not understand Sigstore bundles.
+
+Setup / Environment:
+- Agents need `cosign` (`deploy/scripts/install-cosign.sh` baked in images / Virt cloud-init).
+- Environment variables configured via CasC `globalNodeProperties` (see the
+  `SIGSTORE_*` entries in `properties.yaml`) or agent env:
+  - Trust bootstrap, one of:
+    - `SIGSTORE_SIGNING_CONFIG` and `SIGSTORE_TRUSTED_ROOT`: files staged on the agent (no TUF mirror).
+    - `SIGSTORE_TUF_MIRROR` and `SIGSTORE_TUF_ROOT_JSON`: initialize from a TUF mirror that serves TUF metadata.
+    - `SIGSTORE_FULCIO_URL`, `SIGSTORE_REKOR_URL`, `SIGSTORE_TSA_URL`: generate a signing config.
+  - `SIGSTORE_CA_FILE` (optional): CA bundle cosign trusts for private Sigstore routes (sets `SSL_CERT_FILE` for cosign only).
+  - `SIGSTORE_IGNORE_SCT` (optional, `true`): skip the SCT check when Fulcio runs without a CT log.
+  - `SIGSTORE_CERT_IDENTITY`, `SIGSTORE_CERT_OIDC_ISSUER` (both required; used by the verification gate).
+  - `SIGSTORE_OIDC_TOKEN_FILE`, or a projected service account token at
+    `/var/run/secrets/tokens/sigstore-token` or the default Kubernetes service account path.
+    Signing fails if no readable token file exists.
+  - `SIGSTORE_JOBS` (optional, default 4): parallel signing/verification branches.
+- Signing runs as Groovy in `vars/sigstore.groovy` and needs the `pipeline-utility-steps` plugin
+  (already in `deploy/images/controller/plugins.txt`).
 
 ## Notes
 
