@@ -32,4 +32,10 @@ runcmd:
     chmod +x /tmp/install-grype.sh
     /tmp/install-grype.sh
     rm -f /tmp/install-grype.sh
+    cat > /tmp/install-cosign.sh << 'COSIGNSCRIPT'
+    __INSTALL_COSIGN__
+    COSIGNSCRIPT
+    chmod +x /tmp/install-cosign.sh
+    /tmp/install-cosign.sh
+    rm -f /tmp/install-cosign.sh
     EOS

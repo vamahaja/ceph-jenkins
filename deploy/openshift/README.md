@@ -139,6 +139,7 @@ The chart fills namespace, Jenkins Service name, ServiceAccount, and agent image
 | `virtAgents.installNixContent` | Nix install script body (`deploy/scripts/install-nix.sh`; same `--set-file` pattern) |
 | `virtAgents.installSyftContent` | Syft install script body (`deploy/scripts/install-syft.sh`; same `--set-file` pattern) |
 | `virtAgents.installGrypeContent` | Grype install script body (`deploy/scripts/install-grype.sh`; same `--set-file` pattern) |
+| `virtAgents.installCosignContent` | Cosign install script body (`deploy/scripts/install-cosign.sh`; same `--set-file` pattern) |
 | `virtAgents.packagesRpmContent` / `packagesDebContent` / `packagesPipContent` | Shared package lists from `deploy/virtual-machines/packages/` |
 | `virtAgents.cloudInitContent.<key>` | Per-distro user-data from `deploy/virtual-machines/agents/<path>/cloud-init.yaml` (`/` → `-` in the key) |
 | `virtAgents.agents[].image` | HTTP cloud-image URL imported by CDI |
