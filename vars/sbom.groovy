@@ -7,33 +7,25 @@
 // picks it up. Skips when no binary packages exist (source-only /
 // hermetic-lock). Pulp publish is unchanged (packages only).
 def generateSbom(String distro) {
-    def artifactsDir = env.ARTIFACTS_DIR
-    if (!artifactsDir) {
-        error("ARTIFACTS_DIR must be set")
-    }
     def cfg = distros.config(distro)
-    def outRoot = cfg.kind == "deb" \
-        ? "${artifactsDir}/${cfg.version}" \
-        : "${artifactsDir}/${distro}"
+    def outRoot = distros.artifactRoot(distro)
     def pkgGlob = cfg.kind == "deb" ? "*.deb" : "*.rpm"
     def version = env.CEPH_VERSION ?: "unknown"
     def sbomDir = "${outRoot}/sbom"
     def sbomFile = "${sbomDir}/ceph-${version}-${distro}.cdx.json"
 
-    // Use find -quit (not find | head): with pipefail, head closing the pipe
-    // makes find exit 141 when more than one package exists.
     // RPM source-only / hermetic-lock still collect *.src.rpm into SRPMS/;
     // those must not count as product packages or SBOM/Grype would run.
-    def rpmSrcExclude = cfg.kind == "rpm" ? "! -name '*.src.rpm'" : ""
-    def found = sh(
-        script: """
-            set -euo pipefail
-            find '${outRoot}' \\
-              \\( -path '${outRoot}/hermetic' -o -path '${outRoot}/sbom' \\) -prune -o \
-              -type f -name '${pkgGlob}' ${rpmSrcExclude} -print -quit 2>/dev/null || true
-        """.trim(),
-        returnStdout: true
-    ).trim()
+    def excludes = ["hermetic/**", "sbom/**"]
+    if (cfg.kind == "rpm") {
+        excludes << "**/*.src.rpm"
+    }
+    def found = []
+    if (fileExists(outRoot)) {
+        dir(outRoot) {
+            found = findFiles(glob: "**/${pkgGlob}", excludes: excludes.join(","))
+        }
+    }
     if (!found) {
         echo "SBOM skipped for ${distro}: no binary ${pkgGlob} under ${outRoot}"
         return
@@ -45,7 +37,9 @@ def generateSbom(String distro) {
             "rebuild distro agents with deploy/scripts/install-syft.sh"
         )
     }
-    sh "mkdir -p '${sbomDir}'"
+    dir(sbomDir) {
+        echo "Preparing SBOM directory ${sbomDir}"
+    }
     // Exclude hermetic lock/repo, prior SBOM output, and SRPMs (source-only
     // artifacts are not part of the product SBOM).
     def syftExcludes = [
@@ -60,8 +54,7 @@ def generateSbom(String distro) {
           ${syftExcludes.join(' \\\n          ')} \
           -o cyclonedx-json='${sbomFile}'
     """.trim()
-    if (!fileExists(sbomFile) ||
-            sh(script: "test -s '${sbomFile}'", returnStatus: true) != 0) {
+    if (!workspace.isNonEmptyFile(sbomFile)) {
         error("Syft did not write a non-empty SBOM at ${sbomFile}")
     }
     echo "Wrote SBOM ${sbomFile}"
@@ -89,14 +82,7 @@ def grypeDistro(String distro) {
 // Vuln Scan stage can surface UNSTABLE; callers wrap this in catchError so
 // Archive / Pulp still run.
 def scanSbomVulns(String distro) {
-    def artifactsDir = env.ARTIFACTS_DIR
-    if (!artifactsDir) {
-        error("ARTIFACTS_DIR must be set")
-    }
-    def cfg = distros.config(distro)
-    def outRoot = cfg.kind == "deb" \
-        ? "${artifactsDir}/${cfg.version}" \
-        : "${artifactsDir}/${distro}"
+    def outRoot = distros.artifactRoot(distro)
     def version = env.CEPH_VERSION ?: "unknown"
     def sbomDir = "${outRoot}/sbom"
     def sbomFile = "${sbomDir}/ceph-${version}-${distro}.cdx.json"
@@ -121,12 +107,10 @@ def scanSbomVulns(String distro) {
           -o json='${grypeJson}' \
           -o table='${grypeTable}'
     """.trim()
-    if (!fileExists(grypeJson) ||
-            sh(script: "test -s '${grypeJson}'", returnStatus: true) != 0) {
+    if (!workspace.isNonEmptyFile(grypeJson)) {
         error("Grype did not write a non-empty JSON report at ${grypeJson}")
     }
-    if (!fileExists(grypeTable) ||
-            sh(script: "test -s '${grypeTable}'", returnStatus: true) != 0) {
+    if (!workspace.isNonEmptyFile(grypeTable)) {
         error("Grype did not write a non-empty table report at ${grypeTable}")
     }
     echo "Wrote Grype reports ${grypeJson} and ${grypeTable}"
