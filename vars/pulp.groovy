@@ -2,7 +2,7 @@
 //
 // Groovy port of the Pulp helper scripts (setup_uv.sh, setup_pulp.sh,
 // pulp_upload.sh, pulp_container_push.sh). Requires the
-// `pipeline-utility-steps` plugin (readJSON)
+// `pipeline-utility-steps` plugin (readJSON, findFiles)
 // and the credentials `pulp-credentials` (username/password).
 
 // Single-quote a value for safe use inside an `sh` command line.
@@ -246,10 +246,10 @@ def uploadRpms(String rpmDir, String repoName) {
         log("Finished RPM uploads (repository=${repoName})")
         return null
     }
-    def files = sh(
-        script: "find ${shq(rpmDir)} -name '*.rpm'",
-        returnStdout: true
-    ).trim().readLines().findAll { it }
+    def files = []
+    dir(rpmDir) {
+        files = findFiles(glob: "**/*.rpm").collect { "${rpmDir}/${it.path}".toString() }
+    }
     def uuids = uploadFiles("rpm", repoName, files)
     log("Finished RPM uploads (repository=${repoName})")
     return uuids
@@ -265,11 +265,14 @@ def uploadDebs(String debDir, String repoName, String arch) {
     }
 
     log("Discovering .deb packages (${debArch} and all) under ${debDir}")
-    def regex = '.*(' + debArch + '|all)\\.deb$'
-    def found = sh(
-        script: "find ${shq(debDir)} -regextype egrep -regex ${shq(regex)}",
-        returnStdout: true
-    ).trim().readLines().findAll { it }
+    if (!fileExists(debDir)) {
+        error("DEB directory not found: ${debDir}")
+    }
+    def found = []
+    dir(debDir) {
+        found = findFiles(glob: "**/*${debArch}.deb,**/*all.deb")
+            .collect { "${debDir}/${it.path}".toString() }
+    }
 
     def seen = [:]
     def files = []
@@ -448,10 +451,6 @@ def findSpec() {
 // Upload and publish a distro's artifacts from ARTIFACTS_DIR to Pulp.
 // Returns [packageManagerVersion:, repoApiUrl:] for the Shaman notify step.
 def publishDistroArtifacts(String distro, String flavor = "default") {
-    def artifactsDir = env.ARTIFACTS_DIR
-    if (!artifactsDir) {
-        error("ARTIFACTS_DIR is not set")
-    }
     if (!params.CEPH_BRANCH || !env.SHA1) {
         error("publishDistroArtifacts requires CEPH_BRANCH and SHA1")
     }
@@ -490,7 +489,7 @@ def publishDistroArtifacts(String distro, String flavor = "default") {
 
         // Same order as the shell version; a repository is created for each
         // kind, and a missing directory is a skipped (warned) upload.
-        def root = "${artifactsDir}/${distro}"
+        def root = distros.artifactRoot(distro)
         def kinds = [
             [dir: "SRPMS", suffix: "source", arch: "source", endpoint: "SRPMS"],
             [dir: "noarch", suffix: "noarch", arch: "noarch", endpoint: "noarch"],
@@ -512,7 +511,7 @@ def publishDistroArtifacts(String distro, String flavor = "default") {
         }
         packageVersion = "${version}-1${cfg.version}"
 
-        def debTree = "${artifactsDir}/${cfg.version}/${ctx.arch}"
+        def debTree = "${distros.artifactRoot(distro)}/${ctx.arch}"
         if (!fileExists(debTree)) {
             error("DEB artifacts not found at ${debTree}")
         }

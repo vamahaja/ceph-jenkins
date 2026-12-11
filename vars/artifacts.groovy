@@ -103,7 +103,11 @@ def collectRpmArtifacts(String distro, Map cfg = null, String rpmBuildArea = nul
     def buildArea = rpmBuildArea ?: "${sharedWs}/rpm/${distro}"
     echo "RPMs for ${cfg.display} built successfully! Archiving ..."
     dir("${sharedWs}/artifacts/${distro}") {
-        sh "mkdir -p x86_64 noarch SRPMS"
+        for (String sub : distros.rpmDirs()) {
+            dir(sub) {
+                echo "Preparing artifact directory ${sharedWs}/artifacts/${distro}/${sub}"
+            }
+        }
         sh """
             rsync -a \\
                 ${buildArea}/RPMS/x86_64 \\

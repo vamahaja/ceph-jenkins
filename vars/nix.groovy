@@ -234,7 +234,9 @@ def extractSpec(String version) {
     if (!fileExists(tarball)) {
         error("Missing ${tarball}; run make-dist first")
     }
-    sh "test -f ceph.spec || tar -xjf '${tarball}' --strip-components=1 'ceph-${version}/ceph.spec'"
+    if (!fileExists("ceph.spec")) {
+        sh "tar -xjf '${tarball}' --strip-components=1 'ceph-${version}/ceph.spec'"
+    }
 }
 
 def packageDistro(String distro, String buildMode = null) {
@@ -300,11 +302,15 @@ def collectDebArtifacts(String distro) {
     def cfg = config(distro)
     def step = flakeStep(distro)
     def arch = cfg.arch ?: "x86_64"
-    def outDir = "${env.ARTIFACTS_DIR}/${cfg.version}"
+    def outDir = distros.artifactRoot(distro)
     def debsDir = "${env.CEPH_DIR}/${buildDir()}/debs"
 
     ceph.withBuilder {
-        sh "mkdir -p '${outDir}/${arch}' '${outDir}/hermetic'"
+        for (String sub : [arch, "hermetic"]) {
+            dir("${outDir}/${sub}") {
+                echo "Preparing artifact directory ${outDir}/${sub}"
+            }
+        }
         syncDir("${debsDir}/${step}", "${outDir}/${arch}")
         syncDir("${debsDir}/hermetic/${step}", "${outDir}/hermetic")
     }
@@ -312,22 +318,23 @@ def collectDebArtifacts(String distro) {
 
 def collectArtifacts(String distro) {
     def cephDir = env.CEPH_DIR
-    def artifactsDir = env.ARTIFACTS_DIR
-    if (!cephDir || !artifactsDir) {
-        error("CEPH_DIR and ARTIFACTS_DIR must be set")
+    if (!cephDir) {
+        error("CEPH_DIR must be set")
     }
     if (isDeb(distro)) {
         collectDebArtifacts(distro)
         return
     }
-    def outDir = "${artifactsDir}/${distro}"
+    def outDir = distros.artifactRoot(distro)
     // rpm-inner.sh: SRPM + tarball in dist/, mock --resultdir in rpms/.
     def distDir = "${cephDir}/${buildDir()}/dist"
     def rpmsDir = "${cephDir}/${buildDir()}/rpms"
 
     ceph.withBuilder {
-        ["x86_64", "noarch", "SRPMS", "hermetic"].each { subdir ->
-            sh "mkdir -p '${outDir}/${subdir}'"
+        for (String subdir : distros.rpmDirs() + ["hermetic"]) {
+            dir("${outDir}/${subdir}") {
+                echo "Preparing artifact directory ${outDir}/${subdir}"
+            }
         }
 
         // mock drops binary RPMs (and a rebuilt SRPM) directly under rpms/. Do not
