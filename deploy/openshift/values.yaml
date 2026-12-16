@@ -99,6 +99,7 @@ virtAgents:
   installNixContent: ""
   installSyftContent: ""
   installGrypeContent: ""
+  installCosignContent: ""
   packagesRpmContent: ""
   packagesDebContent: ""
   packagesPipContent: ""

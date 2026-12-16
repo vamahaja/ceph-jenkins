@@ -117,6 +117,22 @@ def buildSelected(String distroParam = null, String archParam = null) {
                                 sbom.scanSbomVulns(distro)
                             }
                         }
+                        // Runs before Archive so the .sigstore.json bundles are archived
+                        // (and sit next to the packages). A failure fails the build but
+                        // still lets Jenkins archive run; Pulp publish is gated on
+                        // signOk so unsigned packages are never published.
+                        def signOk = true
+                        stage("Sign") {
+                            if (params.SIGN_ARTIFACTS) {
+                                signOk = false
+                                catchError(buildResult: "FAILURE", stageResult: "FAILURE") {
+                                    sigstore.signPackages(distro)
+                                    signOk = true
+                                }
+                            } else {
+                                echo "Sigstore signing skipped (SIGN_ARTIFACTS=false)"
+                            }
+                        }
                         stage("Archive") {
                             dir(runRoot) {
                                 archiveArtifacts(
@@ -125,7 +141,11 @@ def buildSelected(String distroParam = null, String archParam = null) {
                                 )
                             }
                             if (params.PUBLISH_ARTIFACTS) {
-                                pulp.publishDistroArtifacts(distro)
+                                if (params.SIGN_ARTIFACTS && !signOk) {
+                                    echo "Pulp publish skipped for ${distro}: signing failed"
+                                } else {
+                                    pulp.publishDistroArtifacts(distro)
+                                }
                             }
                         }
                     }
