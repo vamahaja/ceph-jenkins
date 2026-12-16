@@ -68,7 +68,8 @@ def packageDistro(String distro) {
 // Sticky TMPDIR on the shared workspace disk (Virt root /tmp is only ~40Gi).
 def packagingTmp(String sharedWs) {
     def packTmp = "${sharedWs}/.packaging-tmp"
-    sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
+    workspace.ensureDir(packTmp)
+    sh "chmod 1777 '${packTmp}'"
     return packTmp
 }
 
@@ -103,7 +104,6 @@ def collectRpmArtifacts(String distro, Map cfg = null, String rpmBuildArea = nul
     def buildArea = rpmBuildArea ?: "${sharedWs}/rpm/${distro}"
     echo "RPMs for ${cfg.display} built successfully! Archiving ..."
     dir("${sharedWs}/artifacts/${distro}") {
-        sh "mkdir -p x86_64 noarch SRPMS"
         sh """
             rsync -a \\
                 ${buildArea}/RPMS/x86_64 \\

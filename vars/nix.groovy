@@ -234,7 +234,9 @@ def extractSpec(String version) {
     if (!fileExists(tarball)) {
         error("Missing ${tarball}; run make-dist first")
     }
-    sh "test -f ceph.spec || tar -xjf '${tarball}' --strip-components=1 'ceph-${version}/ceph.spec'"
+    if (!fileExists("ceph.spec")) {
+        sh "tar -xjf '${tarball}' --strip-components=1 'ceph-${version}/ceph.spec'"
+    }
 }
 
 def packageDistro(String distro, String buildMode = null) {
@@ -270,7 +272,8 @@ def runOnHostPackaging(String distro, String modeArgs) {
                 // Sticky workspace TMPDIR (not nix's 0700 /tmp/nix-shell.* or root
                 // /tmp); clear PERL5LIB/PATH so host sbuild beats nixpkgs dpkg.
                 def packTmp = "${env.SHARED_WS ?: pwd()}/.packaging-tmp"
-                sh "mkdir -p '${packTmp}' && chmod 1777 '${packTmp}'"
+                workspace.ensureDir(packTmp)
+                sh "chmod 1777 '${packTmp}'"
                 withEnv(["CEPH_VERSION=${env.CEPH_VERSION}", "BUILD_DIR=${buildDir()}"]) {
                     sh """
                         ${nixBin()} develop .#packages -c \
@@ -285,11 +288,18 @@ def runOnHostPackaging(String distro, String modeArgs) {
     }
 }
 
+// Copies `src` into `destDir`, creating the directory if it is missing, so
+// artifact directories only exist when they hold a file.
+def installFile(String src, String destDir) {
+    sh "install -D -m 0644 '${src}' '${destDir}/${src}'"
+}
+
 def syncDir(String src, String dest) {
     if (!fileExists(src)) {
         return
     }
-    sh "mkdir -p '${dest}' && rsync -a '${src}/' '${dest}/'"
+    workspace.ensureDir(dest)
+    sh "rsync -a '${src}/' '${dest}/'"
 }
 
 // nix/deb-inner.sh writes .deb/.dsc/.changes to
@@ -300,11 +310,10 @@ def collectDebArtifacts(String distro) {
     def cfg = config(distro)
     def step = flakeStep(distro)
     def arch = cfg.arch ?: "x86_64"
-    def outDir = "${env.ARTIFACTS_DIR}/${cfg.version}"
+    def outDir = distros.artifactRoot(distro)
     def debsDir = "${env.CEPH_DIR}/${buildDir()}/debs"
 
     ceph.withBuilder {
-        sh "mkdir -p '${outDir}/${arch}' '${outDir}/hermetic'"
         syncDir("${debsDir}/${step}", "${outDir}/${arch}")
         syncDir("${debsDir}/hermetic/${step}", "${outDir}/hermetic")
     }
@@ -312,24 +321,19 @@ def collectDebArtifacts(String distro) {
 
 def collectArtifacts(String distro) {
     def cephDir = env.CEPH_DIR
-    def artifactsDir = env.ARTIFACTS_DIR
-    if (!cephDir || !artifactsDir) {
-        error("CEPH_DIR and ARTIFACTS_DIR must be set")
+    if (!cephDir) {
+        error("CEPH_DIR must be set")
     }
     if (isDeb(distro)) {
         collectDebArtifacts(distro)
         return
     }
-    def outDir = "${artifactsDir}/${distro}"
+    def outDir = distros.artifactRoot(distro)
     // rpm-inner.sh: SRPM + tarball in dist/, mock --resultdir in rpms/.
     def distDir = "${cephDir}/${buildDir()}/dist"
     def rpmsDir = "${cephDir}/${buildDir()}/rpms"
 
     ceph.withBuilder {
-        ["x86_64", "noarch", "SRPMS", "hermetic"].each { subdir ->
-            sh "mkdir -p '${outDir}/${subdir}'"
-        }
-
         // mock drops binary RPMs (and a rebuilt SRPM) directly under rpms/. Do not
         // recurse: rpms/hermetic/<distro>/repo and rpms/mock hold other RPMs and
         // chroots that must not reach the publish directories.
@@ -338,7 +342,7 @@ def collectArtifacts(String distro) {
                 findFiles(glob: "*.rpm").each { f ->
                     def sub = f.name.endsWith(".src.rpm") ? "SRPMS" \
                         : f.name.endsWith(".noarch.rpm") ? "noarch" : "x86_64"
-                    sh "cp -f '${f.name}' '${outDir}/${sub}/'"
+                    installFile(f.name, "${outDir}/${sub}")
                 }
             }
         }
@@ -348,7 +352,7 @@ def collectArtifacts(String distro) {
         if (fileExists(distDir)) {
             dir(distDir) {
                 findFiles(glob: "ceph-*.src.rpm").each { f ->
-                    sh "cp -f '${f.name}' '${outDir}/SRPMS/'"
+                    installFile(f.name, "${outDir}/SRPMS")
                 }
             }
         }

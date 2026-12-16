@@ -86,6 +86,27 @@ def byKind(String kind) {
     return configs().findAll { _, cfg -> cfg.kind == kind }
 }
 
+// Per-distro artifact root under ARTIFACTS_DIR: <codename> for deb,
+// <distro> for rpm. Matches the layout pulp.publishDistroArtifacts reads.
+def artifactRoot(String distro) {
+    def cfg = config(distro)
+    return cfg.kind == "deb" \
+        ? "${workspace.artifactsDir()}/${cfg.version}" \
+        : "${workspace.artifactsDir()}/${distro}"
+}
+
+// Binary/source RPM subdirectories of an rpm artifact root.
+def rpmDirs() {
+    return ["x86_64", "noarch", "SRPMS"]
+}
+
+// Package subdirectories of a distro's artifact root: <arch> for deb,
+// rpmDirs() for rpm.
+def packageDirs(String distro) {
+    def cfg = config(distro)
+    return cfg.kind == "deb" ? [cfg.arch ?: "x86_64"] : rpmDirs()
+}
+
 def supportedArches() {
     return ["x86_64"]
 }

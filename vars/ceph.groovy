@@ -17,7 +17,7 @@ def nixStateDir() {
 def withNixState(Closure body) {
     def stateDir = nixStateDir()
     withEnv(["NIX_STATE_DIR=${stateDir}"]) {
-        sh "mkdir -p '${stateDir}'"
+        workspace.ensureDir(stateDir)
         body()
     }
 }
@@ -151,7 +151,7 @@ def buildBinary(String cephDir = null) {
         if (!fileExists("src")) {
             error("src/ not found; run from the Ceph source tree root")
         }
-        sh "mkdir -p dist"
+        // writeFile creates dist/ if needed.
         writeFile file: "dist/ceph.spec", text: spec
         writeFile file: "src/.git_version", text: "${env.SHA1}\n${tarball}\n"
 

@@ -19,6 +19,38 @@ def sharedWorkspace() {
     return "${env.SHARED_WORKSPACE}/${runId()}"
 }
 
+// ARTIFACTS_DIR from initEnv() / usePodWorkspace(); errors when unset.
+def artifactsDir() {
+    if (!env.ARTIFACTS_DIR) {
+        error("ARTIFACTS_DIR must be set")
+    }
+    return env.ARTIFACTS_DIR
+}
+
+// Create `path` (and parents) via dir() + a filesystem step. Prefer this over
+// `mkdir -p`; echo alone inside dir() does not create the directory.
+def ensureDir(String path) {
+    dir(path) {
+        sh "pwd -P"
+    }
+}
+
+// True when `path` is an existing, non-empty regular file. Uses findFiles for
+// the size so large reports are not read into memory.
+def isNonEmptyFile(String path) {
+    if (!fileExists(path)) {
+        return false
+    }
+    def idx = path.lastIndexOf("/")
+    def parent = idx > 0 ? path.substring(0, idx) : (idx == 0 ? "/" : ".")
+    def name = path.substring(idx + 1)
+    def found = []
+    dir(parent) {
+        found = findFiles(glob: name)
+    }
+    return found.any { !it.directory && it.length > 0 }
+}
+
 // Prefer env from initEnv(); fall back so post/cleanup never NPEs.
 def resolveSharedWorkspace() {
     return env.SHARED_WS ?: sharedWorkspace()
@@ -45,7 +77,7 @@ def podWorkspace() {
 // by stash, each under their own podWorkspace()/dist/<distro> tree.
 def usePodWorkspace() {
     def root = podWorkspace()
-    sh "mkdir -p '${root}'"
+    ensureDir(root)
     env.SHARED_WS = root
     env.CEPH_DIR = "${root}/ceph"
     env.ARTIFACTS_DIR = "${root}/artifacts"
