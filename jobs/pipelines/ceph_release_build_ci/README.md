@@ -141,7 +141,7 @@ match `stage("…")` in `vars/nix.groovy`; the UI nests them under the branch.
 | `Package` | `build-driver.sh` via Nix (`nix.packageDistro`) |
 | `SBOM` | Syft product SBOM (`sbom.generateSbom`); soft-fail (`catchError` → stage UNSTABLE) |
 | `Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only); soft-fail |
-| `Sign` | Optional (`SIGN_ARTIFACTS`): keyless Sigstore cosign signing on the build agent (`sigstore.signPackages`); fails the build on error, Jenkins archive still runs, but Pulp publish is skipped |
+| `Sign` | Optional (`SIGN_ARTIFACTS`): keyless Sigstore cosign signing on the build agent (`sigstore.signPackages`), plus a signed commit-metadata attestation on `SHA256SUMS`; fails the build on error, Jenkins archive still runs, but Pulp publish is skipped |
 | `Archive` | `archiveArtifacts`; optional Pulp publish (always runs after Package) |
 
 Distro agents (from `vars/distros.groovy`):
@@ -201,6 +201,8 @@ Per distro cell, collected under `dist/<distro>/artifacts/`:
 | `.../sigstore-trust/trusted_root.json` | TUF trusted root for bundle verification |
 | `.../SHA256SUMS` | SHA256 checksum manifest of all packages & reports |
 | `.../SHA256SUMS.sigstore.json` | Detached signature for the whole tree manifest |
+| `.../SHA256SUMS.predicate.json` | Commit metadata (`sha1`, `branch`, `version`, `distro`, `arch`, `repo`, `buildUrl`) used as the attestation predicate |
+| `.../SHA256SUMS.attestation.sigstore.json` | Signed in-toto attestation (`cosign attest-blob`) binding that commit metadata to `SHA256SUMS` |
 
 The hermetic tree records **build-time** locked dependencies. The SBOM catalogs
 **shipped** package contents. They are complementary; Syft does not replace the
@@ -247,6 +249,17 @@ cosign verify-blob --bundle <file>.sigstore.json --new-bundle-format \
   --use-signed-timestamps --trusted-root trusted_root.json \
   --certificate-identity <id> --certificate-oidc-issuer <issuer> <file>
 ```
+The commit metadata is attested on `SHA256SUMS` (the manifest covers every
+package), so one attestation binds the whole tree to the build's git SHA:
+```bash
+cosign verify-blob-attestation --bundle SHA256SUMS.attestation.sigstore.json \
+  --new-bundle-format --use-signed-timestamps --trusted-root trusted_root.json \
+  --type https://github.com/vamahaja/ceph-jenkins/attestation/release-build/v1 \
+  --certificate-identity <id> --certificate-oidc-issuer <issuer> SHA256SUMS
+```
+The `Sign` stage runs this check and also compares the signed predicate's
+`sha1`, `branch`, `version`, `distro` and `arch` with the build; `SHA1` and
+`CEPH_VERSION` must be set (they come from Make Dist).
 Note: `rpm -K` and `dnf` do not understand Sigstore bundles. Pulp publish
 uploads only `.rpm`/`.deb`; signature bundles and `SHA256SUMS*` stay in the
 Jenkins archive (`dist/<distro>/artifacts/**`).
