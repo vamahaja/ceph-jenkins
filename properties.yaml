@@ -46,6 +46,10 @@ jenkins:
           #   value: "<rekor_url>"
           # - key: "SIGSTORE_TSA_URL"
           #   value: "<tsa_url>"
+          # in-toto predicate type of the commit-metadata attestation
+          # (optional). Verifiers must use the same value.
+          # - key: "SIGSTORE_ATTESTATION_TYPE"
+          #   value: "urn:ceph-jenkins:attestation:release-build:v1"
 
 credentials:
   system:
