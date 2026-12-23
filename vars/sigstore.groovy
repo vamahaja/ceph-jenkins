@@ -19,8 +19,30 @@ def signPackages(String distro) {
     def workDir = prepareWorkDir()
 
     dir(outRoot) {
-        runSigning(outRoot, distros.packageDirs(distro), workDir)
+        runSigning(outRoot, distros.packageDirs(distro), workDir, distro)
     }
+}
+
+// in-toto predicate type of the commit-metadata attestation on SHA256SUMS.
+def attestationType() {
+    return "https://github.com/vamahaja/ceph-jenkins/attestation/release-build/v1"
+}
+
+// Commit metadata bound to the SHA256SUMS manifest. SHA1 and CEPH_VERSION are
+// set by nix.makeDist; the attestation is meaningless without them.
+def provenanceFields(String distro) {
+    if (!env.SHA1 || !env.CEPH_VERSION || !params.CEPH_BRANCH) {
+        error("SHA1, CEPH_VERSION and CEPH_BRANCH are required for the commit-metadata attestation")
+    }
+    return [
+        sha1    : env.SHA1,
+        branch  : params.CEPH_BRANCH,
+        version : env.CEPH_VERSION,
+        distro  : distro,
+        arch    : distros.config(distro).arch ?: "x86_64",
+        repo    : params.CEPH_REPO ?: "",
+        buildUrl: env.BUILD_URL ?: "",
+    ]
 }
 
 // Verifies cosign is installed on the agent and returns the .sigstore work
@@ -38,7 +60,7 @@ def prepareWorkDir() {
 }
 
 // Runs in the artifact root of the distro (inside dir(outRoot)).
-def runSigning(String outRoot, List dirs, String workDir) {
+def runSigning(String outRoot, List dirs, String workDir, String distro) {
     // Read SIGSTORE_<NAME>, falling back to the default.
     def signingConfig = cfgValue("SIGNING_CONFIG", "${workDir}/config/signing_config.json")
     def trustedRoot = cfgValue("TRUSTED_ROOT", "${workDir}/config/trusted_root.json")
@@ -79,12 +101,17 @@ def runSigning(String outRoot, List dirs, String workDir) {
     }
 
     // 3) Generate SHA256SUMS covering all files (including hermetic/ dependencies).
-    // Drop any bundle from a previous run: it would not match the new manifest.
+    // Drop any bundles from a previous run: they would not match the new manifest.
     def manifestDirs = payload + (fileExists("hermetic") ? ["hermetic"] : [])
-    sh "rm -f SHA256SUMS.sigstore.json"
+    sh "rm -f SHA256SUMS.sigstore.json ${attestationBundle()}"
     def manifestFiles = listFiles(paths: manifestDirs, notName: "*.sigstore.json")
     writeFile(file: "SHA256SUMS", text: sha256Sums(manifestFiles))
     files << "SHA256SUMS"
+
+    // Predicate for the commit-metadata attestation on SHA256SUMS. It sits in
+    // the artifact root, outside the signed payload directories.
+    def provenance = provenanceFields(distro)
+    writeJSON(file: predicateFile(), json: provenance, pretty: 2)
 
     if (caFile) {
         runEnv << "SSL_CERT_FILE=${caFile}".toString()
@@ -108,9 +135,18 @@ def runSigning(String outRoot, List dirs, String workDir) {
             error("Artifact signing failed")
         }
 
-        // 5) Verification gate
+        // 5) Commit-metadata attestation on the manifest
+        echo "Attesting commit metadata for SHA256SUMS"
+        if (attestManifest() != 0) {
+            error("Commit-metadata attestation failed")
+        }
+
+        // 6) Verification gate. The attestation bundle is verified separately
+        // (it is not a signature bundle of a sibling file).
         echo "Verifying detached Sigstore bundles"
-        def bundles = listFiles(paths: ["."], name: "*.sigstore.json")
+        def bundles = listFiles(
+            paths: ["."], name: "*.sigstore.json", notName: attestationBundle()
+        )
         def verifyResults = parallelRun("verify", bundles, jobs) { String b -> verifyOne(b) }
 
         def verifyCounts = tally(verifyResults)
@@ -118,9 +154,14 @@ def runSigning(String outRoot, List dirs, String workDir) {
         if (verifyCounts.failed != 0 || verifyCounts.ok == 0) {
             error("Bundle verification failed")
         }
+
+        echo "Verifying commit-metadata attestation"
+        if (verifyAttestation(attestationBundle(), "SHA256SUMS", provenance) != 0) {
+            error("Attestation verification failed")
+        }
     }
 
-    // 6) Manifest check
+    // 7) Manifest check
     sh "sha256sum --quiet -c SHA256SUMS"
     echo "SHA256SUMS verified cleanly against artifact tree"
 
@@ -282,6 +323,87 @@ def verifyOne(String bundle) {
         ],
         target: f,
     )
+}
+
+// Bundle holding the signed commit-metadata attestation for SHA256SUMS, and
+// the predicate file it is generated from (both in the distro artifact root).
+def attestationBundle() {
+    return "SHA256SUMS.attestation.sigstore.json"
+}
+
+def predicateFile() {
+    return "SHA256SUMS.predicate.json"
+}
+
+// Attests the commit metadata in predicateFile() against SHA256SUMS into
+// attestationBundle(). Exit status 0 on success.
+def attestManifest() {
+    def out = attestationBundle()
+    sh "rm -f ${shq(out)}"
+    def status = cosign(
+        command: "attest-blob",
+        flags: [
+            "--yes": true,
+            "--signing-config": env.SIGNING_CONFIG,
+            "--trusted-root": env.TRUSTED_ROOT,
+            "--predicate": predicateFile(),
+            "--type": attestationType(),
+            "--bundle": out,
+        ],
+        target: "SHA256SUMS",
+        tokenFile: env.OIDC_TOKEN_FILE,
+    )
+    if (status != 0) {
+        sh "rm -f ${shq(out)}"
+    }
+    return status
+}
+
+// Verifies the attestation bundle against `blob` (signature, signer identity,
+// subject digest, predicate type), then checks that the signed predicate
+// carries the expected commit metadata. Exit status 0 on success.
+def verifyAttestation(String bundle, String blob, Map expected) {
+    def status = cosign(
+        command: "verify-blob-attestation",
+        flags: [
+            "--bundle": bundle,
+            "--new-bundle-format": true,
+            "--type": attestationType(),
+            "--use-signed-timestamps": true,
+            "--insecure-ignore-sct": cfgValue("IGNORE_SCT") == "true",
+            "--trusted-root": env.TRUSTED_ROOT,
+            "--certificate-identity": env.CERT_IDENTITY,
+            "--certificate-oidc-issuer": env.CERT_OIDC_ISSUER,
+        ],
+        target: blob,
+    )
+    if (status != 0) {
+        return status
+    }
+    return checkPredicate(bundle, expected)
+}
+
+// Reads the in-toto statement from the DSSE envelope of `bundle` (already
+// verified by cosign) and compares its commit-metadata fields with `expected`.
+def checkPredicate(String bundle, Map expected) {
+    def payload = readJSON(file: bundle, returnPojo: true).dsseEnvelope?.payload
+    if (!payload) {
+        echo "FAIL ${bundle}: no DSSE payload"
+        return 1
+    }
+    def statement = readJSON(
+        text: new String(java.util.Base64.getDecoder().decode(payload.toString()), "UTF-8"),
+        returnPojo: true
+    )
+    def predicate = statement.predicate ?: [:]
+    int mismatches = 0
+    for (String key : ["sha1", "branch", "version", "distro", "arch"]) {
+        if (predicate[key]?.toString() != expected[key]?.toString()) {
+            echo "FAIL ${bundle}: predicate ${key}='${predicate[key]}', expected '${expected[key]}'"
+            mismatches++
+        }
+    }
+    return mismatches == 0 ? 0 : 1
 }
 
 // Returns `sha256sum` output (one "<hash>  <path>" line per file) for the given
