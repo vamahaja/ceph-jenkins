@@ -131,7 +131,7 @@ def shortSha(String sha1) {
 
 // Metadata labels used by Shaman for discovery.
 def distributionLabels(Map ctx, String repoArch, String packageVersion) {
-    return [
+    def labels = [
         project       : pulpProject(),
         version       : packageVersion,
         ref           : ctx.branch,
@@ -142,6 +142,11 @@ def distributionLabels(Map ctx, String repoArch, String packageVersion) {
         distro_version: ctx.distroVersion,
         flavors       : ctx.flavor,
     ]
+    // Tells the signature distribution apart from the package ones.
+    if (ctx.pkgType == "file") {
+        labels.content = "signatures"
+    }
+    return labels
 }
 
 // Create the Pulp repository if it does not exist yet.
@@ -174,6 +179,11 @@ def createRepository(Map ctx, String repoName, String repoArch, String packageVe
                 "--key ${shq(key)} --value ${shq(value)}"
             )
         }
+    } else if (ctx.pkgType == "file") {
+        pulpRun(
+            "file repository create --name ${shq(repoName)} --no-autopublish " +
+            "--retain-repo-versions ${shq(retain)} --labels ${shq(labelsJson)}"
+        )
     } else {
         error("Unsupported pkgType='${ctx.pkgType}'")
     }
@@ -319,19 +329,28 @@ def addUploadedPackagesToRepository(String pkgType, String repoName, List uuids)
 }
 
 // Create a publication and distribution, then apply metadata labels.
+// Returns true on success, false when a failure was logged and skipped.
 def publishDistribution(
     Map ctx, String repoName, String repoEndpoint, String repoArch, String packageVersion
 ) {
     def pkgType = ctx.pkgType
     def pubArgs
     def lookupFlag
+    // `label set` selects the distribution with --distribution for file as well.
+    def labelFlag
     if (pkgType == "rpm") {
         pubArgs = "rpm publication create --repository ${shq(repoName)}"
         lookupFlag = "--distribution"
+        labelFlag = lookupFlag
     } else if (pkgType == "deb") {
         pubArgs = "deb publication create --repository ${shq(repoName)} " +
             "--simple --no-structured"
         lookupFlag = "--name"
+        labelFlag = lookupFlag
+    } else if (pkgType == "file") {
+        pubArgs = "file publication create --repository ${shq(repoName)}"
+        lookupFlag = "--name"
+        labelFlag = "--distribution"
     } else {
         error("Unsupported pkgType='${pkgType}'")
     }
@@ -343,7 +362,7 @@ def publishDistribution(
         ? parseJson(pub.out).pulp_href : null
     if (!pubHref) {
         log("ERROR: Failed to create ${pkgType} publication")
-        return
+        return false
     }
     log("Created ${pkgType} publication: ${pubHref}")
 
@@ -354,7 +373,7 @@ def publishDistribution(
         log("Pulp distribution ${distNameStr} already exists; deleting")
         if (pulpStatus("${pkgType} distribution destroy ${lookupFlag} ${shq(distNameStr)}") != 0) {
             log("ERROR: Failed to delete existing ${pkgType} distribution")
-            return
+            return false
         }
     }
 
@@ -375,7 +394,7 @@ def publishDistribution(
         log("Distribution ${staleDist} owns base_path ${repoEndpoint}; deleting")
         if (pulpStatus("${pkgType} distribution destroy ${lookupFlag} ${shq(staleDist)}") != 0) {
             log("ERROR: Failed to delete ${pkgType} distribution ${staleDist}")
-            return
+            return false
         }
     }
 
@@ -385,19 +404,20 @@ def publishDistribution(
             "--base-path ${shq(repoEndpoint)} --publication ${shq(pubHref)}"
         ) != 0) {
         log("ERROR: Failed to create ${pkgType} distribution")
-        return
+        return false
     }
 
     def labels = distributionLabels(ctx, repoArch, packageVersion)
     log("Setting distribution labels: ${labels}")
     labels.each { key, value ->
         pulpRun(
-            "${pkgType} distribution label set ${lookupFlag} ${shq(distNameStr)} " +
+            "${pkgType} distribution label set ${labelFlag} ${shq(distNameStr)} " +
             "--key ${shq(key)} --value ${shq(value)}"
         )
     }
 
     log("Pulp upload and distribution publish completed (repository=${repoName})")
+    return true
 }
 
 // Create repo, upload packages from `dirPath`, attach and publish.
@@ -451,8 +471,14 @@ def findSpec() {
 }
 
 // Upload and publish a distro's artifacts from ARTIFACTS_DIR to Pulp.
-// Returns [packageManagerVersion:, repoApiUrl:] for the Shaman notify step.
-def publishDistroArtifacts(String distro, String flavor = "default") {
+// With `signatures`, the Sigstore signature material is also published (see
+// publishSignatures). Returns [packageManagerVersion:, repoApiUrl:,
+// signatureBaseUrl:]; signatureBaseUrl is the content URL of the signature
+// distribution, or null when signatures were not requested or their upload
+// failed.
+def publishDistroArtifacts(
+    String distro, String flavor = "default", boolean signatures = false
+) {
     if (!params.CEPH_BRANCH || !env.SHA1) {
         error("publishDistroArtifacts requires CEPH_BRANCH and SHA1")
     }
@@ -523,6 +549,13 @@ def publishDistroArtifacts(String distro, String flavor = "default") {
         primaryRepo = "${ctx.repoBase}-${ctx.arch}"
     }
 
+    def signatureBaseUrl = null
+    if (signatures) {
+        signatureBaseUrl = publishSignatures(
+            ctx, distros.artifactRoot(distro), packageVersion
+        )
+    }
+
     // Hand off repo metadata to the shaman notify step, which runs as a
     // separate process. Both values end up in the repo record's extra
     // metadata; the repository's API href must NOT become the record's
@@ -537,7 +570,103 @@ def publishDistroArtifacts(String distro, String flavor = "default") {
     return [
         packageManagerVersion: packageVersion,
         repoApiUrl           : "${env.PULP_SERVER_URL}${repoHref}",
+        signatureBaseUrl     : signatureBaseUrl,
     ]
+}
+
+// ---------------------------------------------------------------------------
+// Signature material (generic file content)
+// ---------------------------------------------------------------------------
+
+// Files published to the signature distribution, relative to `root`: every
+// *.sigstore.json bundle, SHA256SUMS, its predicate and the trusted root.
+// Returns null (and logs) when a required file is missing.
+def signatureFiles(String root) {
+    def files = []
+    dir(root) {
+        files = sigstore.listFiles(paths: ["."], name: "*.sigstore.json")
+        def extra = ["SHA256SUMS", sigstore.predicateFile(), "sigstore-trust/trusted_root.json"]
+        files += extra.findAll { fileExists(it) }
+
+        def required = [
+            "SHA256SUMS",
+            "SHA256SUMS.sigstore.json",
+            sigstore.attestationBundle(),
+            "sigstore-trust/trusted_root.json",
+        ]
+        def missing = required.findAll { !files.contains(it) }
+        if (missing) {
+            log("ERROR: signature files missing under ${root}: ${missing}")
+            files = null
+        }
+    }
+    return files
+}
+
+// Upload one file as generic file content under its relative path. Returns
+// [sha256:, relative_path:] for repository content modify, or null on failure.
+def uploadFileContent(String root, String relativePath) {
+    def res = pulpCapture(
+        "file content upload --relative-path ${shq(relativePath)} " +
+        "--file ${shq(root + '/' + relativePath)}"
+    )
+    if (res.status != 0 || !res.out.startsWith("{")) {
+        log("WARNING: Failed to upload ${relativePath}")
+        return null
+    }
+    def content = parseJson(res.out)
+    if (!content.sha256 || !content.relative_path) {
+        log("WARNING: Unexpected upload output for ${relativePath}")
+        return null
+    }
+    return [sha256: content.sha256, relative_path: content.relative_path]
+}
+
+// Publish the signature material of a distro as a Pulp `file` repository,
+// publication and distribution next to the package distributions
+// (<endpointBase>/signatures), preserving relative paths. Like the package
+// publish, failures are logged and skipped; returns the content URL of the
+// distribution, or null on failure so the download stage can fail on it.
+def publishSignatures(Map ctx, String root, String packageVersion) {
+    def files = signatureFiles(root)
+    if (!files) {
+        return null
+    }
+
+    def sigCtx = ctx + [pkgType: "file"]
+    def repoName = "${ctx.repoBase}-signatures"
+    def endpoint = "${ctx.endpointBase}/signatures"
+    createRepository(sigCtx, repoName, ctx.arch, packageVersion)
+
+    log("Uploading ${files.size()} signature files to ${repoName}")
+    def entries = []
+    for (file in files) {
+        def entry = uploadFileContent(root, file)
+        if (!entry) {
+            log("WARNING: signature upload failed; skipping publication for ${repoName}")
+            return null
+        }
+        entries << entry
+    }
+
+    // --base-version 0 starts from an empty repository version, so the
+    // publication holds exactly this build's files (the repository is shared
+    // by every sha1 of the branch). The list goes in a file because it can
+    // exceed the maximum argument length.
+    def entriesFile = "${pwd(tmp: true)}/pulp_signature_content.json"
+    writeFile(file: entriesFile, text: groovy.json.JsonOutput.toJson(entries))
+    if (pulpStatus(
+            "file repository content modify --repository ${shq(repoName)} " +
+            "--base-version 0 --add-content ${shq('@' + entriesFile)}"
+        ) != 0) {
+        log("ERROR: Failed to add signature content to ${repoName}")
+        return null
+    }
+
+    if (!publishDistribution(sigCtx, repoName, endpoint, ctx.arch, packageVersion)) {
+        return null
+    }
+    return "${env.PULP_SERVER_URL}/pulp/content/${endpoint}/"
 }
 
 // Pulp RPM content URL used as yum baseurl when building container images.
