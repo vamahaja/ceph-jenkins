@@ -470,17 +470,11 @@ def findSpec() {
     return spec
 }
 
-// Upload and publish a distro's artifacts from ARTIFACTS_DIR to Pulp.
-// With `signatures`, the Sigstore signature material is also published (see
-// publishSignatures). Returns [packageManagerVersion:, repoApiUrl:,
-// signatureBaseUrl:]; signatureBaseUrl is the content URL of the signature
-// distribution, or null when signatures were not requested or their upload
-// failed.
-def publishDistroArtifacts(
-    String distro, String flavor = "default", boolean signatures = false
-) {
+// Naming context shared by publishing and the post-publish download: package
+// type, labels, repository base name and distribution endpoint base.
+def distroContext(String distro, String flavor = "default") {
     if (!params.CEPH_BRANCH || !env.SHA1) {
-        error("publishDistroArtifacts requires CEPH_BRANCH and SHA1")
+        error("Pulp context requires CEPH_BRANCH and SHA1")
     }
 
     def cfg = distros.config(distro)
@@ -506,6 +500,21 @@ def publishDistroArtifacts(
     ctx.repoBase = "${pulpProject()}-${ctx.branch}-${cfg.name}-${osVersionLabel}-${ctx.flavor}"
     ctx.endpointBase = "repos/${pulpProject()}/${ctx.branch}/${ctx.sha1}/${cfg.name}" +
         "/${osVersionLabel}/flavors/${ctx.flavor}"
+    return ctx
+}
+
+// Upload and publish a distro's artifacts from ARTIFACTS_DIR to Pulp.
+// With `signatures`, the Sigstore signature material is also published (see
+// publishSignatures). Returns [packageManagerVersion:, repoApiUrl:,
+// signatureBaseUrl:]; signatureBaseUrl is the content URL of the signature
+// distribution, or null when signatures were not requested or their upload
+// failed.
+def publishDistroArtifacts(
+    String distro, String flavor = "default", boolean signatures = false
+) {
+    def cfg = distros.config(distro)
+    def ctx = distroContext(distro, flavor)
+    def pkgType = ctx.pkgType
 
     setupClient()
 
@@ -667,6 +676,190 @@ def publishSignatures(Map ctx, String root, String packageVersion) {
         return null
     }
     return "${env.PULP_SERVER_URL}/pulp/content/${endpoint}/"
+}
+
+// ---------------------------------------------------------------------------
+// Download of published content
+// ---------------------------------------------------------------------------
+
+// True when publishDistroArtifacts uploads `path` (relative to the artifact
+// root) as a package. Reports (sbom/), hermetic/ and DEB source files
+// (.dsc, .changes) are signed or listed in SHA256SUMS but never reach Pulp.
+def isPublishedPackage(String distro, String path) {
+    def cfg = distros.config(distro)
+    if (cfg.kind == "rpm") {
+        if (!path.endsWith(".rpm")) {
+            return false
+        }
+        for (String dirName : ["SRPMS", "noarch", "aarch64", "x86_64"]) {
+            if (path.startsWith("${dirName}/")) {
+                return true
+            }
+        }
+        return false
+    }
+    def arch = cfg.arch ?: "x86_64"
+    def debArch = arch == "x86_64" ? "amd64" : (arch == "aarch64" ? "arm64" : arch)
+    return path.startsWith("${arch}/") &&
+        (path.endsWith("${debArch}.deb") || path.endsWith("all.deb"))
+}
+
+// curl options for Pulp content: TLS validation stays on, with timeouts and
+// the optional SIGSTORE_CA_FILE bundle (--cacert replaces the system store).
+def curlFlags(String caFile, int maxTime) {
+    def caFlag = caFile ? " --cacert ${shq(caFile)}" : ""
+    return "-fsSL --connect-timeout 10 --max-time ${maxTime}${caFlag}"
+}
+
+def fetchText(String url, String caFile) {
+    return sh(script: "curl ${curlFlags(caFile, 60)} ${shq(url)}", returnStdout: true)
+}
+
+// Download `url` to `dest`; a failed or empty download leaves no file.
+// Returns the exit status.
+def downloadFile(String url, String dest, String caFile) {
+    def d = shq(dest)
+    def status = sh(
+        returnStatus: true,
+        script: "mkdir -p \"\$(dirname ${d})\" && " +
+            "curl ${curlFlags(caFile, 3600)} -o ${d} ${shq(url)} && test -s ${d} " +
+            "|| { rm -f ${d}; exit 1; }"
+    )
+    if (status != 0) {
+        echo "FAIL download ${url}"
+    }
+    return status
+}
+
+// Downloads [relative path: url] into `dest` on parallel branches; fails the
+// build on any failed download.
+def downloadAll(Map urls, String dest, String caFile, int jobs) {
+    def paths = []
+    for (String p : urls.keySet()) {
+        paths << p
+    }
+    def results = sigstore.parallelRun("download", paths, jobs) { String p ->
+        downloadFile(urls[p], "${dest}/${p}".toString(), caFile)
+    }
+    def counts = sigstore.tally(results)
+    log("Downloaded ${counts.ok} files, failed ${counts.failed}")
+    if (counts.failed != 0 || counts.ok == 0) {
+        error("Pulp download failed")
+    }
+}
+
+// Maps file name -> URL for every file under `baseUrl`, following the HTML
+// directory listings Pulp serves (so the repository layout of the package
+// distribution does not matter). repodata/ and dists/ only hold metadata.
+def listContent(String baseUrl, String caFile) {
+    def files = [:]
+    def pending = [baseUrl]
+    while (pending) {
+        def url = pending.remove(0)
+        for (String anchor : fetchText(url, caFile).findAll(/href="[^"]+"/)) {
+            def href = anchor.substring(6, anchor.length() - 1)
+            if (href.startsWith("/") || href.startsWith(".") || href.contains(":") ||
+                    href.contains("?") || href.contains("#")) {
+                continue
+            }
+            if (href.endsWith("/")) {
+                if (href != "repodata/" && href != "dists/") {
+                    pending << (url + href).toString()
+                }
+            } else {
+                files[href] = (url + href).toString()
+            }
+        }
+    }
+    return files
+}
+
+// Relative paths from Pulp must stay inside the download directory.
+def isSafePath(String path) {
+    return path && !path.startsWith("/") && !path.split("/").contains("..")
+}
+
+// Downloads, using only Pulp URLs, what Pulp serves for a published distro
+// into a fresh directory next to (not inside) the artifact tree: the signature
+// set listed in the signature distribution's PULP_MANIFEST, then every package
+// listed in the downloaded SHA256SUMS that publishDistroArtifacts uploads
+// (see isPublishedPackage). A missing item, HTTP error or empty file fails.
+// `signatureBaseUrl` is the value returned by publishDistroArtifacts; null
+// means the signature upload failed. Returns the download directory.
+def downloadPublished(String distro, String signatureBaseUrl, String flavor = "default") {
+    if (!signatureBaseUrl) {
+        error("No signature distribution for ${distro}: the signature upload to Pulp failed")
+    }
+    if (!env.PULP_SERVER_URL) {
+        error("PULP_SERVER_URL is not set")
+    }
+    def ctx = distroContext(distro, flavor)
+    def caFile = sigstore.cfgValue("CA_FILE")
+    int jobs = sigstore.jobCount()
+    def dest = "${env.SHARED_WS ?: pwd()}/.pulp-download".toString()
+    sh "rm -rf ${shq(dest)} && mkdir -p ${shq(dest)}"
+
+    // 1) Signature set: exactly the files of the signature publication.
+    def sigBase = signatureBaseUrl.endsWith("/") ? signatureBaseUrl : signatureBaseUrl + "/"
+    log("Downloading signature material from ${sigBase}")
+    def sigUrls = [:]
+    for (String line : fetchText(sigBase + "PULP_MANIFEST", caFile).readLines()) {
+        def path = line.trim() ? line.trim().split(",")[0] : ""
+        if (!path) {
+            continue
+        }
+        if (!isSafePath(path)) {
+            error("Unsafe path in PULP_MANIFEST: ${path}")
+        }
+        sigUrls[path] = (sigBase + path).toString()
+    }
+    def required = [
+        "SHA256SUMS",
+        "SHA256SUMS.sigstore.json",
+        sigstore.attestationBundle(),
+        "sigstore-trust/trusted_root.json",
+    ]
+    def missing = required.findAll { !sigUrls.containsKey(it) }
+    if (missing) {
+        error("Signature distribution lacks required files: ${missing}")
+    }
+    downloadAll(sigUrls, dest, caFile, jobs)
+
+    // 2) Packages named by the downloaded manifest, from the package
+    // distributions (<endpointBase>/<SRPMS|noarch|aarch64|x86_64|arch>/).
+    def packages = []
+    for (String path : sigstore.manifestPaths(readFile("${dest}/SHA256SUMS"))) {
+        if (isPublishedPackage(distro, path)) {
+            packages << path
+        }
+    }
+    if (!packages) {
+        error("SHA256SUMS lists no package published to Pulp for ${distro}")
+    }
+    log("Downloading ${packages.size()} packages")
+
+    def contentBase = "${env.PULP_SERVER_URL}/pulp/content/${ctx.endpointBase}"
+    def listings = [:]
+    def pkgUrls = [:]
+    def absent = []
+    for (String path : packages) {
+        def dirName = path.substring(0, path.indexOf("/"))
+        if (!listings.containsKey(dirName)) {
+            listings[dirName] = listContent("${contentBase}/${dirName}/".toString(), caFile)
+        }
+        def url = listings[dirName][path.substring(path.lastIndexOf("/") + 1)]
+        if (url) {
+            pkgUrls[path] = url
+        } else {
+            absent << path
+        }
+    }
+    if (absent) {
+        error("${absent.size()} packages in SHA256SUMS are not served by Pulp, " +
+            "for example: ${absent.take(10)}")
+    }
+    downloadAll(pkgUrls, dest, caFile, jobs)
+    return dest
 }
 
 // Pulp RPM content URL used as yum baseurl when building container images.
