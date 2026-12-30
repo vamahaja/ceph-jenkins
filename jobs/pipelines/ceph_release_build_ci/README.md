@@ -261,8 +261,26 @@ The `Sign` stage runs this check and also compares the signed predicate's
 `sha1`, `branch`, `version`, `distro` and `arch` with the build. `SHA1` must be
 a 40-hex commit id (Make Dist sets `unknown` when `git rev-parse` fails, which
 fails signing) and `CEPH_VERSION` must be set; both come from Make Dist.
-Note: `rpm -K` and `dnf` do not understand Sigstore bundles. Pulp publish
-uploads only `.rpm`/`.deb`; signature bundles and `SHA256SUMS*` stay in the
+Note: `rpm -K` and `dnf` do not understand Sigstore bundles.
+
+With both `SIGN_ARTIFACTS` and `PUBLISH_ARTIFACTS` enabled, the signature
+material is also published to Pulp as generic file content, next to the
+package repositories: a `file` repository `<repoBase>-signatures` (for example
+`ceph-<branch>-<distro>-<version>-<flavor>-signatures`), a publication and a
+distribution served at
+`<PULP_SERVER_URL>/pulp/content/repos/ceph/<branch>/<sha1>/<distro>/<version>/flavors/<flavor>/signatures/`.
+It holds, with paths relative to the artifact root preserved:
+- every `<file>.sigstore.json` bundle (packages, `sbom/*`, `SHA256SUMS`) and
+  `SHA256SUMS.attestation.sigstore.json`
+- `SHA256SUMS` and `SHA256SUMS.predicate.json`
+- `sigstore-trust/trusted_root.json`
+
+The distribution carries the same labels as the package distributions plus
+`content=signatures`. Each publish replaces the repository content with this
+build's files only. As with package publishing, a failed signature upload is
+logged and skipped (`pulp.publishDistroArtifacts` then returns a null
+`signatureBaseUrl`); the build is not failed here. Without `SIGN_ARTIFACTS`,
+Pulp publish uploads only `.rpm`/`.deb` as before. The files also stay in the
 Jenkins archive (`dist/<distro>/artifacts/**`).
 
 Setup / Environment:

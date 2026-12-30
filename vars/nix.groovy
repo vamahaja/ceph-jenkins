@@ -144,7 +144,8 @@ def buildSelected(String distroParam = null, String archParam = null) {
                                 if (params.SIGN_ARTIFACTS && !signOk) {
                                     echo "Pulp publish skipped for ${distro}: signing failed"
                                 } else {
-                                    pulp.publishDistroArtifacts(distro)
+                                    // Signature material is published only when signing ran.
+                                    pulp.publishDistroArtifacts(distro, "default", params.SIGN_ARTIFACTS)
                                 }
                             }
                         }
