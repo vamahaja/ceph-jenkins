@@ -829,6 +829,9 @@ def downloadPublished(String distro, String signatureBaseUrl, String flavor = "d
     // distributions (<endpointBase>/<SRPMS|noarch|aarch64|x86_64|arch>/).
     def packages = []
     for (String path : sigstore.manifestPaths(readFile("${dest}/SHA256SUMS"))) {
+        if (!isSafePath(path)) {
+            error("Unsafe path in SHA256SUMS: ${path}")
+        }
         if (isPublishedPackage(distro, path)) {
             packages << path
         }
