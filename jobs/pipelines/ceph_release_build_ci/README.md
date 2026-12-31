@@ -51,7 +51,8 @@ flowchart TD
         a1 --> p1
         p1 -->|yes| pulp1[Publish to Pulp]
         p1 -->|no| clean1[Clean workspace]
-        pulp1 --> clean1
+        pulp1 --> dl1[Pulp Download + Verify]
+        dl1 --> clean1
     end
 
     subgraph rocky10 [ceph-build-rocky10-agent]
@@ -71,7 +72,8 @@ flowchart TD
         a2 --> p2
         p2 -->|yes| pulp2[Publish to Pulp]
         p2 -->|no| clean2[Clean workspace]
-        pulp2 --> clean2
+        pulp2 --> dl2[Pulp Download + Verify]
+        dl2 --> clean2
     end
 
     subgraph noble [ceph-build-ubuntu-noble-agent]
@@ -91,7 +93,8 @@ flowchart TD
         a3 --> p3
         p3 -->|yes| pulp3[Publish to Pulp]
         p3 -->|no| clean3[Clean workspace]
-        pulp3 --> clean3
+        pulp3 --> dl3[Pulp Download + Verify]
+        dl3 --> clean3
     end
 
     subgraph jammy [ceph-build-ubuntu-jammy-agent]
@@ -111,7 +114,8 @@ flowchart TD
         a4 --> p4
         p4 -->|yes| pulp4[Publish to Pulp]
         p4 -->|no| clean4[Clean workspace]
-        pulp4 --> clean4
+        pulp4 --> dl4[Pulp Download + Verify]
+        dl4 --> clean4
     end
 
     u1 ~~~ u2 ~~~ u3 ~~~ u4
@@ -129,7 +133,7 @@ flowchart TD
 | Checkout Repositories | `ceph-make-dist-agent` | Per-build pod workspace; checkout this repo |
 | Checkout Ceph Repository | `ceph-make-dist-agent` | Clone `CEPH_REPO` @ `CEPH_BRANCH` (must contain `flake.nix`) |
 | Make Dist | `ceph-make-dist-agent` | `nix.makeDist` → `ceph-<version>.tar.bz2`, stash for distro agents |
-| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Prepare → Package → SBOM → Vuln Scan → Sign → Archive |
+| Build Artifacts | per-distro labels | Parallel per distro; nested stages: Prepare → Package → SBOM → Vuln Scan → Sign → Archive → Pulp Download → Verify |
 
 Nested under each parallel distro branch (`nix.buildSelected`; branch name is
 `distros.config(distro).display`, e.g. `CentOS 9.Stream`). Stage names below
@@ -143,6 +147,8 @@ match `stage("…")` in `vars/nix.groovy`; the UI nests them under the branch.
 | `Vuln Scan` | Grype scan of the SBOM (`sbom.scanSbomVulns`, report-only); soft-fail |
 | `Sign` | Optional (`SIGN_ARTIFACTS`): keyless Sigstore cosign signing on the build agent (`sigstore.signPackages`), plus a signed commit-metadata attestation on `SHA256SUMS`; fails the build on error, Jenkins archive still runs, but Pulp publish is skipped |
 | `Archive` | `archiveArtifacts`; optional Pulp publish (always runs after Package) |
+| `Pulp Download` | Only with `PUBLISH_ARTIFACTS` and `SIGN_ARTIFACTS` after a successful `Sign`: downloads the signature material and the published packages from Pulp URLs only (`pulp.downloadPublished`) into `<distro root>/.pulp-download`, outside the artifact tree; fails the build on a missing file, HTTP error, empty download or failed signature upload |
+| `Verify` | Same gating, on the downloaded copy (`sigstore.verifyPublished`): trusted-root cross-check, bundle and attestation verification, `sha256sum -c`; fails the build on any mismatch |
 
 Distro agents (from `vars/distros.groovy`):
 
@@ -283,6 +289,47 @@ logged and skipped (`pulp.publishDistroArtifacts` then returns a null
 Pulp publish uploads only `.rpm`/`.deb` as before. The files also stay in the
 Jenkins archive (`dist/<distro>/artifacts/**`).
 
+### Download and verification from Pulp
+
+After publishing, `Pulp Download` and `Verify` check what Pulp actually serves,
+without reading the local artifact tree. They run only with `SIGN_ARTIFACTS`
+and `PUBLISH_ARTIFACTS` and a successful `Sign`.
+
+`Pulp Download` (`pulp.downloadPublished`) uses plain `curl` against the Pulp
+content URLs (TLS validation on, connect and total timeouts, `SIGSTORE_CA_FILE`
+as `--cacert` when set; no credentials, like the yum baseurl for containers):
+- the signature set listed in the `PULP_MANIFEST` of the `.../signatures/`
+  distribution, which must contain `SHA256SUMS`, `SHA256SUMS.sigstore.json`,
+  the attestation bundle and `sigstore-trust/trusted_root.json`
+- every package named in the downloaded `SHA256SUMS` that is published to
+  Pulp, found by file name in the HTML directory listing of the package
+  distribution (`.../<SRPMS|noarch|aarch64|x86_64>/` for RPM, `.../<arch>/`
+  for DEB), so the repository layout does not matter
+
+The build fails on a null `signatureBaseUrl` (failed signature upload), a
+missing file, an HTTP error or an empty download. Files go to
+`<distro root>/.pulp-download`, removed with the per-build workspace.
+`sbom/*` reports, `hermetic/` and DEB `.dsc`/`.changes` files are listed in
+`SHA256SUMS` but not published to Pulp, so they are not downloaded; they stay
+covered by the `Sign` stage gate.
+
+`Verify` (`sigstore.verifyPublished`), all with `SIGSTORE_CERT_IDENTITY` and
+`SIGSTORE_CERT_OIDC_ISSUER`:
+1. the `trusted_root.json` served by Pulp must equal the trusted root of this
+   build (TUF mirror or `SIGSTORE_TRUSTED_ROOT`); verification uses the
+   latter, not a file fetched from the same place as the artifacts
+2. every published package has a bundle, and no bundle lacks its file or its
+   `SHA256SUMS` entry (orphan)
+3. `verify-blob` on `SHA256SUMS` and on every downloaded package bundle, and
+   `verify-blob-attestation` with `sha1`, `branch`, `version`, `distro` and
+   `arch` equal to this build
+4. `sha256sum -c --ignore-missing SHA256SUMS` over the downloaded packages
+
+A consumer pulling from Pulp does the same: download the `signatures/`
+distribution and the packages, obtain the trusted root from the Sigstore TUF
+mirror (not from Pulp), run the `cosign verify-blob` / `verify-blob-attestation`
+commands above and `sha256sum -c --ignore-missing SHA256SUMS`.
+
 Setup / Environment:
 - Agents need `cosign` (`deploy/scripts/install-cosign.sh` baked in images / Virt cloud-init).
 - Environment variables configured via CasC `globalNodeProperties` (see the
@@ -292,7 +339,8 @@ Setup / Environment:
     - `SIGSTORE_TUF_MIRROR` and `SIGSTORE_TUF_ROOT_JSON`: initialize from a TUF mirror that serves TUF metadata.
     - `SIGSTORE_FULCIO_URL`, `SIGSTORE_REKOR_URL`, `SIGSTORE_TSA_URL`: generate a signing config.
   - `SIGSTORE_CA_FILE` (optional): CA bundle for private Sigstore routes
-    (`SSL_CERT_FILE` for cosign and for curl during TUF bootstrap).
+    (`SSL_CERT_FILE` for cosign and for curl during TUF bootstrap, and
+    `--cacert` for the `Pulp Download` stage).
   - `SIGSTORE_IGNORE_SCT` (optional, `true`): skip the SCT check when Fulcio runs without a CT log.
   - `SIGSTORE_CERT_IDENTITY`, `SIGSTORE_CERT_OIDC_ISSUER` (both required; used by the verification gate).
   - `SIGSTORE_OIDC_TOKEN_FILE`, or a projected token at

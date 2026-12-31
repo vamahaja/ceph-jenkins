@@ -122,6 +122,8 @@ def buildSelected(String distroParam = null, String archParam = null) {
                         // still lets Jenkins archive run; Pulp publish is gated on
                         // signOk so unsigned packages are never published.
                         def signOk = true
+                        def published = null
+                        def downloadDir = null
                         stage("Sign") {
                             if (params.SIGN_ARTIFACTS) {
                                 signOk = false
@@ -145,8 +147,34 @@ def buildSelected(String distroParam = null, String archParam = null) {
                                     echo "Pulp publish skipped for ${distro}: signing failed"
                                 } else {
                                     // Signature material is published only when signing ran.
-                                    pulp.publishDistroArtifacts(distro, "default", params.SIGN_ARTIFACTS)
+                                    published = pulp.publishDistroArtifacts(
+                                        distro, "default", params.SIGN_ARTIFACTS
+                                    )
                                 }
+                            }
+                        }
+                        // Fetch what Pulp serves (packages and signature material) into a
+                        // clean directory, then verify that copy independently. A failure
+                        // fails the build; a failed signature upload fails the download.
+                        stage("Pulp Download") {
+                            if (params.PUBLISH_ARTIFACTS && params.SIGN_ARTIFACTS && signOk) {
+                                catchError(buildResult: "FAILURE", stageResult: "FAILURE") {
+                                    downloadDir = pulp.downloadPublished(
+                                        distro, published?.signatureBaseUrl
+                                    )
+                                }
+                            } else {
+                                echo "Pulp download skipped (needs PUBLISH_ARTIFACTS, " +
+                                    "SIGN_ARTIFACTS and a successful Sign stage)"
+                            }
+                        }
+                        stage("Verify") {
+                            if (downloadDir) {
+                                catchError(buildResult: "FAILURE", stageResult: "FAILURE") {
+                                    sigstore.verifyPublished(distro, downloadDir)
+                                }
+                            } else {
+                                echo "Verification of Pulp content skipped (nothing downloaded)"
                             }
                         }
                     }

@@ -73,12 +73,7 @@ def runSigning(String outRoot, List dirs, String workDir, String distro) {
     def trustedRoot = cfgValue("TRUSTED_ROOT", "${workDir}/config/trusted_root.json")
     def certIdentity = cfgValue("CERT_IDENTITY")
     def certIssuer = cfgValue("CERT_OIDC_ISSUER")
-    def jobsStr = cfgValue("JOBS", "4")
-
-    if (!(jobsStr ==~ /[1-9][0-9]*/)) {
-        error("SIGSTORE_JOBS must be a positive integer, got '${jobsStr}'")
-    }
-    int jobs = jobsStr.toInteger()
+    int jobs = jobCount()
 
     def tokenFile = findTokenFile()
 
@@ -175,6 +170,122 @@ def runSigning(String outRoot, List dirs, String workDir, String distro) {
     // Copy trusted_root.json for consumer distribution
     copyFile(trustedRoot, "sigstore-trust/trusted_root.json")
     echo "Wrote trusted root to sigstore-trust/trusted_root.json"
+}
+
+// Number of parallel signing / verification / download branches.
+def jobCount() {
+    def jobsStr = cfgValue("JOBS", "4")
+    if (!(jobsStr ==~ /[1-9][0-9]*/)) {
+        error("SIGSTORE_JOBS must be a positive integer, got '${jobsStr}'")
+    }
+    return jobsStr.toInteger()
+}
+
+// Paths listed in a `sha256sum` manifest ("<hash>  <path>" per line).
+def manifestPaths(String text) {
+    def paths = []
+    for (String line : text.readLines()) {
+        if (line.trim()) {
+            paths << line.replaceFirst(/^[0-9a-f]{64} [ *]/, "")
+        }
+    }
+    return paths
+}
+
+// Verifies content downloaded from Pulp (see pulp.downloadPublished) using
+// only the downloaded files, the trusted root and the expected signer identity
+// and commit metadata of this build:
+//   1. the trusted_root.json served by Pulp equals the one this build trusts
+//      (TUF mirror or SIGSTORE_TRUSTED_ROOT); verification uses the latter,
+//      never a root that was only fetched from the same place as the artifacts
+//   2. every published package has a bundle and every bundle has its file
+//   3. SHA256SUMS bundle, commit-metadata attestation, then per-file bundles
+//   4. sha256sum -c SHA256SUMS over the downloaded packages
+// Files listed in SHA256SUMS but not published to Pulp (sbom/, hermetic/, DEB
+// source files) are not downloaded; their bundles are counted, not verified.
+def verifyPublished(String distro, String downloadDir) {
+    def workDir = prepareWorkDir()
+    def signingConfig = cfgValue("SIGNING_CONFIG", "${workDir}/config/signing_config.json")
+    def trustedRoot = cfgValue("TRUSTED_ROOT", "${workDir}/config/trusted_root.json")
+    def certIdentity = cfgValue("CERT_IDENTITY")
+    def certIssuer = cfgValue("CERT_OIDC_ISSUER")
+    if (!certIdentity || !certIssuer) {
+        error("SIGSTORE_CERT_IDENTITY and SIGSTORE_CERT_OIDC_ISSUER must be set")
+    }
+    int jobs = jobCount()
+    def expected = provenanceFields(distro)
+
+    def runEnv = bootstrapTrust(workDir, signingConfig, trustedRoot, cfgValue("CA_FILE"))
+    runEnv += [
+        "TRUSTED_ROOT=${trustedRoot}".toString(),
+        "CERT_IDENTITY=${certIdentity}".toString(),
+        "CERT_OIDC_ISSUER=${certIssuer}".toString(),
+    ]
+
+    // 1) Trust-root cross-check
+    def servedRoot = "${downloadDir}/sigstore-trust/trusted_root.json"
+    if (readJSON(file: servedRoot, returnPojo: true) != readJSON(file: trustedRoot, returnPojo: true)) {
+        error("trusted_root.json served by Pulp differs from the trusted root of this build")
+    }
+    echo "trusted_root.json from Pulp matches the trusted root of this build"
+
+    withEnv(runEnv) {
+        dir(downloadDir) {
+            // 2) Structure: published packages, their bundles, orphan bundles
+            def manifest = manifestPaths(readFile("SHA256SUMS"))
+            int problems = 0
+            for (String path : manifest) {
+                if (pulp.isPublishedPackage(distro, path)) {
+                    for (String f : [path, "${path}.sigstore.json".toString()]) {
+                        if (!fileExists(f)) {
+                            echo "MISSING ${f}"
+                            problems++
+                        }
+                    }
+                }
+            }
+            def manifestBundle = "SHA256SUMS.sigstore.json"
+            def bundles = []
+            int notPublished = 0
+            for (String b : listFiles(paths: ["."], name: "*.sigstore.json", notName: attestationBundle())) {
+                def subject = b.replaceAll(/\.sigstore\.json$/, "")
+                if (b == manifestBundle) {
+                    continue
+                } else if (!manifest.contains(subject)) {
+                    // Not covered by the signed manifest, whether or not the file exists.
+                    echo "ORPHAN ${b}"
+                    problems++
+                } else if (fileExists(subject)) {
+                    bundles << b
+                } else {
+                    notPublished++
+                }
+            }
+            if (problems != 0) {
+                error("Downloaded content is incomplete or inconsistent (${problems} problems)")
+            }
+
+            // 3) Signatures: manifest, attestation, then per-file bundles
+            if (verifyOne(manifestBundle) != 0) {
+                error("SHA256SUMS bundle verification failed")
+            }
+            echo "Verifying commit-metadata attestation"
+            if (verifyAttestation(attestationBundle(), "SHA256SUMS", expected) != 0) {
+                error("Attestation verification failed")
+            }
+            def results = parallelRun("verify", bundles, jobs) { String b -> verifyOne(b) }
+            def counts = tally(results)
+            echo "Verification results - Verified: ${counts.ok}  Failed: ${counts.failed}  " +
+                "Not published to Pulp: ${notPublished}"
+            if (counts.failed != 0 || counts.ok == 0) {
+                error("Bundle verification failed")
+            }
+
+            // 4) Manifest check on what Pulp served
+            sh "sha256sum --quiet --ignore-missing -c SHA256SUMS"
+            echo "SHA256SUMS verified cleanly against the content downloaded from Pulp"
+        }
+    }
 }
 
 // OIDC token source: SIGSTORE_OIDC_TOKEN_FILE, or a projected k8s/OpenShift
