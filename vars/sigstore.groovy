@@ -251,13 +251,14 @@ def verifyPublished(String distro, String downloadDir) {
                 def subject = b.replaceAll(/\.sigstore\.json$/, "")
                 if (b == manifestBundle) {
                     continue
-                } else if (fileExists(subject)) {
-                    bundles << b
-                } else if (manifest.contains(subject)) {
-                    notPublished++
-                } else {
+                } else if (!manifest.contains(subject)) {
+                    // Not covered by the signed manifest, whether or not the file exists.
                     echo "ORPHAN ${b}"
                     problems++
+                } else if (fileExists(subject)) {
+                    bundles << b
+                } else {
+                    notPublished++
                 }
             }
             if (problems != 0) {
