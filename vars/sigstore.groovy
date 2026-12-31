@@ -161,6 +161,10 @@ def runSigning(String outRoot, List dirs, String workDir, String distro) {
         if (verifyAttestation(attestationBundle(), "SHA256SUMS", provenance) != 0) {
             error("Attestation verification failed")
         }
+
+        def allBundles = bundles + [attestationBundle()]
+        def tlogCount = countTlogEntries(allBundles)
+        echo "Transparency log check - Bundles: ${allBundles.size()}  Tlog entries: ${tlogCount}"
     }
 
     // 7) Manifest check
@@ -280,6 +284,10 @@ def verifyPublished(String distro, String downloadDir) {
             if (counts.failed != 0 || counts.ok == 0) {
                 error("Bundle verification failed")
             }
+
+            def allBundles = [manifestBundle, attestationBundle()] + bundles
+            def tlogCount = countTlogEntries(allBundles)
+            echo "Transparency log check - Bundles: ${allBundles.size()}  Tlog entries: ${tlogCount}"
 
             // 4) Manifest check on what Pulp served
             sh "sha256sum --quiet --ignore-missing -c SHA256SUMS"
@@ -419,7 +427,9 @@ def signOne(String f) {
     return status
 }
 
-// Verifies one <file>.sigstore.json bundle against its file. Exit status 0 on success.
+// Verifies one <file>.sigstore.json bundle against its file and asserts that
+// the bundle contains a transparency log entry with an inclusion proof.
+// Exit status 0 on success.
 // SIGSTORE_IGNORE_SCT=true skips the embedded SCT check, needed when the
 // private Fulcio runs without a CT log (its certificates carry no SCT).
 def verifyOne(String bundle) {
@@ -428,7 +438,7 @@ def verifyOne(String bundle) {
         echo "ORPHAN ${bundle}"
         return 1
     }
-    return cosign(
+    def status = cosign(
         command: "verify-blob",
         flags: [
             "--bundle": bundle,
@@ -441,6 +451,10 @@ def verifyOne(String bundle) {
         ],
         target: f,
     )
+    if (status != 0) {
+        return status
+    }
+    return checkTlog(bundle)
 }
 
 // Bundle holding the signed commit-metadata attestation for SHA256SUMS, and
@@ -478,8 +492,9 @@ def attestManifest() {
 }
 
 // Verifies the attestation bundle against `blob` (signature, signer identity,
-// subject digest, predicate type), then checks that the signed predicate
-// carries the expected commit metadata. Exit status 0 on success.
+// subject digest, predicate type), checks that the signed predicate
+// carries the expected commit metadata, and asserts that the bundle contains
+// a transparency log entry with an inclusion proof. Exit status 0 on success.
 def verifyAttestation(String bundle, String blob, Map expected) {
     def status = cosign(
         command: "verify-blob-attestation",
@@ -498,7 +513,11 @@ def verifyAttestation(String bundle, String blob, Map expected) {
     if (status != 0) {
         return status
     }
-    return checkPredicate(bundle, expected)
+    def predStatus = checkPredicate(bundle, expected)
+    if (predStatus != 0) {
+        return predStatus
+    }
+    return checkTlog(bundle)
 }
 
 // Reads the in-toto statement from the DSSE envelope of `bundle` (already
@@ -528,6 +547,47 @@ def checkPredicate(String bundle, Map expected) {
         }
     }
     return mismatches == 0 ? 0 : 1
+}
+
+// Asserts that `bundle` contains at least one transparency log entry with an
+// inclusion proof in its verificationMaterial. Rekor v2 embeds the tlog entry
+// and inclusion proof directly in the bundle; verifiers validate it offline
+// against the trusted root (Rekor v2 has no search-by-hash API).
+// Returns 0 on success, 1 on failure.
+def checkTlog(String bundle) {
+    def entries = tlogEntries(bundle)
+    if (!entries) {
+        echo "FAIL ${bundle}: missing transparency log entry or inclusion proof"
+        return 1
+    }
+    return 0
+}
+
+// Returns the list of transparency log entries with inclusion proofs from
+// `bundle`, filtering out entries that lack a proof. Returns an empty list if
+// none are present.
+def tlogEntries(String bundle) {
+    def json = readJSON(file: bundle, returnPojo: true)
+    def entries = json?.verificationMaterial?.tlogEntries
+    if (!(entries instanceof List) || entries.isEmpty()) {
+        return []
+    }
+    def valid = []
+    for (def entry : entries) {
+        if (entry instanceof Map && entry.inclusionProof) {
+            valid << entry
+        }
+    }
+    return valid
+}
+
+// Counts total transparency log entries across a list of bundles.
+def countTlogEntries(List bundles) {
+    int total = 0
+    for (String b : bundles) {
+        total += tlogEntries(b).size()
+    }
+    return total
 }
 
 // Returns `sha256sum` output (one "<hash>  <path>" line per file) for the given

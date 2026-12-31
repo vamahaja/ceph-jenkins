@@ -323,7 +323,18 @@ covered by the `Sign` stage gate.
 3. `verify-blob` on `SHA256SUMS` and on every downloaded package bundle, and
    `verify-blob-attestation` with `sha1`, `branch`, `version`, `distro` and
    `arch` equal to this build
-4. `sha256sum -c --ignore-missing SHA256SUMS` over the downloaded packages
+4. explicit transparency log check asserting that every bundle contains a
+   Rekor log entry with an inclusion proof under `verificationMaterial.tlogEntries`;
+   verification never bypasses the log (`--insecure-ignore-tlog` is not used)
+5. `sha256sum -c --ignore-missing SHA256SUMS` over the downloaded packages
+
+Rekor v2 has no search-by-hash API; instead, `cosign` embeds the transparency
+log entry and its cryptographic inclusion proof directly into each
+`<file>.sigstore.json` bundle. Verification is self-contained and offline:
+`cosign verify-blob` and `verify-blob-attestation` validate the inclusion proof
+against the Rekor public keys in `trusted_root.json` without contacting the
+Rekor log at verify time. Both the `Sign` stage gate and the `Verify` stage log
+a count summary (`Transparency log check - Bundles: X  Tlog entries: Y`).
 
 A consumer pulling from Pulp does the same: download the `signatures/`
 distribution and the packages, obtain the trusted root from the Sigstore TUF
